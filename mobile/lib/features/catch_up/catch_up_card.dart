@@ -11,6 +11,7 @@ import '../../shared/profile/user_cache_provider.dart';
 import '../../shared/profile/user_profile.dart';
 import '../../shared/snack_blocks/snack_block.dart';
 import '../../shared/snack_blocks/snack_block_specs.dart';
+import '../../shared/snack_blocks/snack_choice_scope.dart';
 import '../../shared/theme/buzz_icons.dart';
 import '../../shared/theme/theme.dart';
 import '../channels/channel.dart';
@@ -249,6 +250,7 @@ class CatchUpCard extends HookConsumerWidget {
               child: _ThreadRows(
                 channelId: channelId,
                 rootId: thread,
+                viewer: viewer,
                 onOpen: (messageId) => onOpen(channelId, messageId, thread),
               ),
             ),
@@ -259,6 +261,7 @@ class CatchUpCard extends HookConsumerWidget {
       body = _TimelineRows(
         channelId: channelId,
         newLineId: newLineId,
+        viewer: viewer,
         onOpen: (messageId) => onOpen(channelId, messageId, null),
         onOpenThread: (messageId) => opened.value = messageId,
       );
@@ -279,6 +282,29 @@ class CatchUpCard extends HookConsumerWidget {
                 : 'Message #${replyChannel.name}',
             onSent: replied,
           );
+
+    // A choice card's buttons answer like the reply box: in this card's
+    // thread (or conversation), @mentioning who asked, then the card is done
+    // and the next one comes up. Where there's no reply box, they only list.
+    final sendReply = ref.read(catchUpReplySenderProvider);
+    final SnackChoiceSender? answerChoice =
+        replyBar == null || replyChannel == null || replied == null
+        ? null
+        : ({
+            required String option,
+            required String authorPubkey,
+            String? rootId,
+          }) async {
+            await sendReply(
+              channelId: replyChannel.id,
+              channel: replyChannel,
+              rootId: rootId ?? thread,
+              content: option,
+              mentionPubkeys: [authorPubkey],
+            );
+            replied();
+          };
+    final scopedBody = SnackChoiceScope(send: answerChoice, child: body);
 
     return Semantics(
       container: true,
@@ -322,7 +348,7 @@ class CatchUpCard extends HookConsumerWidget {
                 children: [
                   header,
                   Divider(height: 1, color: context.colors.outlineVariant),
-                  Expanded(child: body),
+                  Expanded(child: scopedBody),
                   if (replyBar != null) ...[
                     Divider(height: 1, color: context.colors.outlineVariant),
                     replyBar,
@@ -349,12 +375,14 @@ class _TimelineRows extends ConsumerWidget {
   const _TimelineRows({
     required this.channelId,
     required this.newLineId,
+    required this.viewer,
     required this.onOpen,
     required this.onOpenThread,
   });
 
   final String channelId;
   final String? newLineId;
+  final String? viewer;
   final ValueChanged<String> onOpen;
   final ValueChanged<String> onOpenThread;
 
@@ -387,6 +415,7 @@ class _TimelineRows extends ConsumerWidget {
         : null;
     return _MessageList(
       channelId: channelId,
+      viewer: viewer,
       rows: rows,
       dividerId: dividerId,
       onOpen: onOpen,
@@ -399,11 +428,13 @@ class _ThreadRows extends ConsumerWidget {
   const _ThreadRows({
     required this.channelId,
     required this.rootId,
+    required this.viewer,
     required this.onOpen,
   });
 
   final String channelId;
   final String rootId;
+  final String? viewer;
   final ValueChanged<String> onOpen;
 
   @override
@@ -425,6 +456,7 @@ class _ThreadRows extends ConsumerWidget {
     }
     return _MessageList(
       channelId: channelId,
+      viewer: viewer,
       rows: messages,
       dividerId: null,
       onOpen: onOpen,

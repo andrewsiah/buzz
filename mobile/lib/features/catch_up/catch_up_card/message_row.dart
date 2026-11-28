@@ -3,6 +3,7 @@ part of '../catch_up_card.dart';
 class _MessageList extends ConsumerWidget {
   const _MessageList({
     required this.channelId,
+    required this.viewer,
     required this.rows,
     required this.dividerId,
     required this.onOpen,
@@ -10,6 +11,7 @@ class _MessageList extends ConsumerWidget {
   });
 
   final String channelId;
+  final String? viewer;
   final List<CatchUpMessage> rows;
   final String? dividerId;
   final ValueChanged<String> onOpen;
@@ -36,6 +38,9 @@ class _MessageList extends ConsumerWidget {
               message: row,
               author: labelFor(row.pubkey),
               profiles: profiles,
+              ownMessage:
+                  viewer != null &&
+                  row.pubkey.toLowerCase() == viewer!.toLowerCase(),
               onOpen: () => onOpen(row.id),
               onOpenThread: onOpenThread == null || row.replyCount == 0
                   ? null
@@ -53,6 +58,7 @@ class _MessageRow extends StatelessWidget {
     required this.message,
     required this.author,
     required this.profiles,
+    required this.ownMessage,
     required this.onOpen,
     required this.onOpenThread,
   });
@@ -60,11 +66,19 @@ class _MessageRow extends StatelessWidget {
   final CatchUpMessage message;
   final String author;
   final Map<String, UserProfile> profiles;
+
+  /// The viewer's own message: its choice cards only list, as in chat.
+  final bool ownMessage;
   final VoidCallback onOpen;
   final VoidCallback? onOpenThread;
 
   @override
   Widget build(BuildContext context) {
+    final choiceSender = SnackChoiceScope.maybeOf(context);
+    final SnackChoiceAnswer? answerChoice = choiceSender == null || ownMessage
+        ? null
+        : (option) =>
+              choiceSender(option: option, authorPubkey: message.pubkey);
     final replies = message.replyCount == 1
         ? '1 reply'
         : '${message.replyCount} replies';
@@ -114,7 +128,12 @@ class _MessageRow extends StatelessWidget {
                   const SizedBox(height: Grid.quarter),
                   for (final segment in splitSnackBlocks(message.content))
                     if (segment.language case final language?)
-                      SnackBlock(language: language, code: segment.text)
+                      SnackBlock(
+                        language: language,
+                        code: segment.text,
+                        choiceKey: message.id,
+                        onChoice: answerChoice,
+                      )
                     else
                       Text(segment.text, style: context.textTheme.bodyLarge),
                   if (onOpenThread != null)
