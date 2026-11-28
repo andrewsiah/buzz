@@ -65,69 +65,70 @@ void _readSeedJourney(
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('cold community writes no local seeds: unread matches other devices', (
-    tester,
-  ) async {
-    SharedPreferences.setMockInitialValues({});
-    final store = _ReadSeedStore();
-    SharedPreferencesStorePlatform.instance = store;
-    final prefs = await SharedPreferences.getInstance();
-    final keys = nostr.Keys.generate();
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final session = _ReadSeedSession(keys.public, now);
-    final readKey = localReadStateKey(keys.public, 'https://seed.example');
-    // Preserve a real pre-existing unread frontier while seeding new channels.
-    await prefs.setString(
-      readKey,
-      jsonEncode({
-        'channel-0': DateTime.fromMillisecondsSinceEpoch(
-          (now - 10) * 1000,
-          isUtc: true,
-        ).toIso8601String(),
-      }),
-    );
-    store.nonemptySnapshots.clear();
-    await tester.pumpWidget(
-      buildTestable(
-        overrides: [
-          savedPrefsProvider.overrideWithValue(prefs),
-          relayConfigProvider.overrideWith(() => _ReadSeedConfig(keys.nsec)),
-          relaySessionProvider.overrideWith(() => session),
-          activeCommunityProvider.overrideWith((ref) async => null),
-        ],
-      ),
-    );
-    await tester.pumpAndSettle();
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(ChannelsPage)),
-    );
-    final reads = container.read(readStateProvider);
-    // SNACK: no first-landing seeds. They read every conversation without a
-    // synced mark on this device only, hiding unread the web still showed.
-    expect(reads.contexts, {'channel-0': now - 10});
-    expect(store.nonemptySnapshots.where((count) => count > 1), isEmpty);
-    expect(
-      tester.widget<Text>(find.text('channel-0')).style?.fontWeight,
-      FontWeight.w600,
-    );
-    expect(
-      tester.widget<Text>(find.text('channel-1')).style?.fontWeight,
-      FontWeight.w600,
-    );
-    final saved = ReadStateStorage(prefs).readJournal(
-      '${keys.public}:${Uri.encodeComponent('https://seed.example')}',
-    )!;
-    expect(saved['observed'], reads.contexts);
-    expect(saved['local'], isEmpty);
-    await tester.pump(const Duration(seconds: 6));
-    expect(session.readStatePublishes, 0);
-    // A refresh/rebuild does not re-seed or save unchanged marks.
-    await container.read(channelsProvider.notifier).refresh();
-    await tester.pumpAndSettle();
-    expect(store.nonemptySnapshots.where((count) => count > 1), isEmpty);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'cold community writes no local seeds: unread matches other devices',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = _ReadSeedStore();
+      SharedPreferencesStorePlatform.instance = store;
+      final prefs = await SharedPreferences.getInstance();
+      final keys = nostr.Keys.generate();
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final session = _ReadSeedSession(keys.public, now);
+      final readKey = localReadStateKey(keys.public, 'https://seed.example');
+      // Preserve a real pre-existing unread frontier while seeding new channels.
+      await prefs.setString(
+        readKey,
+        jsonEncode({
+          'channel-0': DateTime.fromMillisecondsSinceEpoch(
+            (now - 10) * 1000,
+            isUtc: true,
+          ).toIso8601String(),
+        }),
+      );
+      store.nonemptySnapshots.clear();
+      await tester.pumpWidget(
+        buildTestable(
+          overrides: [
+            savedPrefsProvider.overrideWithValue(prefs),
+            relayConfigProvider.overrideWith(() => _ReadSeedConfig(keys.nsec)),
+            relaySessionProvider.overrideWith(() => session),
+            activeCommunityProvider.overrideWith((ref) async => null),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChannelsPage)),
+      );
+      final reads = container.read(readStateProvider);
+      // SNACK: no first-landing seeds. They read every conversation without a
+      // synced mark on this device only, hiding unread the web still showed.
+      expect(reads.contexts, {'channel-0': now - 10});
+      expect(store.nonemptySnapshots.where((count) => count > 1), isEmpty);
+      expect(
+        tester.widget<Text>(find.text('channel-0')).style?.fontWeight,
+        FontWeight.w600,
+      );
+      expect(
+        tester.widget<Text>(find.text('channel-1')).style?.fontWeight,
+        FontWeight.w600,
+      );
+      final saved = ReadStateStorage(prefs).readJournal(
+        '${keys.public}:${Uri.encodeComponent('https://seed.example')}',
+      )!;
+      expect(saved['observed'], reads.contexts);
+      expect(saved['local'], isEmpty);
+      await tester.pump(const Duration(seconds: 6));
+      expect(session.readStatePublishes, 0);
+      // A refresh/rebuild does not re-seed or save unchanged marks.
+      await container.read(channelsProvider.notifier).refresh();
+      await tester.pumpAndSettle();
+      expect(store.nonemptySnapshots.where((count) => count > 1), isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }
 
 class _ReadSeedStore extends InMemorySharedPreferencesStore {

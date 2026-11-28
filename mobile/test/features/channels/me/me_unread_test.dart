@@ -260,7 +260,10 @@ void main() {
     await container.read(meGroupsProvider.future);
     container.listen(meUnreadChannelIdsProvider, (_, _) {});
     await container.pump();
-    expect(container.read(readStateProvider).effectiveTimestamp('solo'), isNull);
+    expect(
+      container.read(readStateProvider).effectiveTimestamp('solo'),
+      isNull,
+    );
     expect(container.read(meUnreadChannelIdsProvider), {'solo', 'ordinary'});
     // Read on another device: the synced mark clears it here too.
     reads.read('solo', channels.timestamp);
@@ -416,7 +419,10 @@ void main() {
     await container.read(channelsProvider.future);
     expect(container.read(meGroupsProvider).hasValue, isFalse);
     await container.pump();
-    expect(container.read(readStateProvider).effectiveTimestamp('solo'), isNull);
+    expect(
+      container.read(readStateProvider).effectiveTimestamp('solo'),
+      isNull,
+    );
     expect(container.read(meUnreadChannelIdsProvider), {'solo'});
 
     // Legacy ids join once the record arrives, with their unread history.

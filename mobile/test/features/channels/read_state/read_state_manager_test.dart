@@ -857,6 +857,59 @@ void main() {
     restarted.dispose(flushPending: false);
   });
 
+  // SNACK: journals from builds that seeded hold local-only marks (first
+  // landing and Solo seeds, `msg:` reads) that hid unread every other device
+  // showed. The first launch after the update keeps only published marks.
+  test(
+    'an older journal drops local-only marks once; later ones stay',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final keys = nostr.Keys.generate();
+      final crypto = ReadStateCrypto.tryCreate(
+        nsec: keys.nsec,
+        pubkey: keys.public,
+      )!;
+      ReadStateManager create() => ReadStateManager(
+        pubkey: keys.public,
+        relayUrl: 'https://relay.example',
+        prefs: prefs,
+        crypto: crypto,
+        relaySession: null,
+        signedEventRelay: _FakeSignedEventRelay(),
+        remoteEnabled: true,
+        onChanged: () {},
+        now: () => 2000,
+      );
+      final manager = create();
+      manager.markContextRead('room', 90);
+      manager.markContextRead('msg:one', 100);
+      manager.seedContextRead('seeded', 80);
+      await manager.flush();
+      manager.dispose(flushPending: false);
+      // What an older build saved: the same journal without the marker.
+      final key = prefs.getKeys().singleWhere(
+        (k) => k.startsWith('buzz.nip-rs.journal.v1:'),
+      );
+      final journal = jsonDecode(prefs.getString(key)!) as Map<String, dynamic>;
+      expect(journal['snackSynced'], 1);
+      journal.remove('snackSynced');
+      await prefs.setString(key, jsonEncode(journal));
+
+      final upgraded = create();
+      expect(upgraded.getEffectiveTimestamp('room'), 90);
+      expect(upgraded.getEffectiveTimestamp('seeded'), isNull);
+      expect(upgraded.getEffectiveTimestamp('msg:one'), isNull);
+      upgraded.markContextRead('msg:two', 120);
+      await upgraded.flush();
+      upgraded.dispose(flushPending: false);
+      final again = create();
+      expect(again.getEffectiveTimestamp('msg:two'), 120);
+      expect(again.getEffectiveTimestamp('room'), 90);
+      again.dispose(flushPending: false);
+    },
+  );
+
   test('signing waits for durable journal callback before sending', () async {
     final keys = nostr.Keys.generate();
     final session = _JournalRelaySession()..failSecond = false;

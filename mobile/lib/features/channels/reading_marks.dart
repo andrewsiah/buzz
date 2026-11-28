@@ -126,9 +126,8 @@ Map<String, int> readingMarks({
     final clock = now ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final newest = loaded.fold<int?>(
       null,
-      (at, message) => at == null || message.createdAt > at
-          ? message.createdAt
-          : at,
+      (at, message) =>
+          at == null || message.createdAt > at ? message.createdAt : at,
     );
     if (newest != null) {
       final cut = newest < clock ? newest : clock;

@@ -4182,9 +4182,7 @@ void main() {
 
   // SNACK: no first-landing seed. It read every conversation without a
   // synced mark on this device only, so the phone hid unread the web showed.
-  testWidgets('never seeds local read marks on first landing', (
-    tester,
-  ) async {
+  testWidgets('never seeds local read marks on first landing', (tester) async {
     final channels = [
       Channel(
         id: '1',
