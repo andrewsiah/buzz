@@ -20,18 +20,14 @@ import 'outbox_store.dart';
 
 export 'outbox_item.dart';
 
-/// How a message in the outbox is doing, for its bubble.
-enum OutboxDelivery { sending, failed }
-
 /// Keeps iOS from suspending the app while a message is still going out
 /// (`UIApplication.beginBackgroundTask`). A no-op elsewhere and in tests.
 class OutboxBackgroundTask {
   static const _channel = MethodChannel('snack/outbox_background');
-  bool _held = false;
 
+  /// Native `begin` is idempotent and starts a fresh task after iOS ended
+  /// the last one, so every change is passed through.
   Future<void> hold(bool hold) async {
-    if (hold == _held) return;
-    _held = hold;
     if (kIsWeb || !Platform.isIOS) return;
     try {
       await _channel.invokeMethod<void>(hold ? 'begin' : 'end');
@@ -81,10 +77,13 @@ const outboxAttemptsBeforeFailed = 8;
 Duration outboxBackoff(int attempt) =>
     Duration(seconds: math.min(30, 1 << math.min(attempt, 5)));
 
+const _permanentMark = 'permanent: ';
+
 /// Errors that retrying the same bytes cannot fix.
 bool isPermanentOutboxError(Object error) {
   if (error is MediaPolicyUploadException) return true;
   final text = error.toString().toLowerCase();
+  if (text.startsWith(_permanentMark)) return true;
   const relayRefusals = ['invalid:', 'blocked:', 'restricted:', 'pow:'];
   if (relayRefusals.any(text.contains)) return true;
   const fileProblems = [
@@ -134,6 +133,8 @@ class OutboxNotifier extends Notifier<Map<String, OutboxItem>> {
     ref.listen(relayConfigProvider, (previous, next) {
       if (previous == null ||
           communityKeyFor(previous) != communityKeyFor(next)) {
+        // The new community's chats start empty; draw its outbox again.
+        _shown.clear();
         _showAndKickAll();
       }
     });
@@ -162,7 +163,15 @@ class OutboxNotifier extends Notifier<Map<String, OutboxItem>> {
   Future<void> ensureLoaded() => _loading ??= _load();
 
   Future<void> _load() async {
-    final saved = await _store.loadAll();
+    final List<OutboxItem> saved;
+    try {
+      saved = await _store.loadAll();
+    } catch (error) {
+      // Tried again on the next resume or reconnect.
+      debugPrint('[Outbox] load failed: $error');
+      _loading = null;
+      return;
+    }
     if (!ref.mounted) return;
     state = {for (final item in saved) item.id: item, ...state};
     _loaded = true;
@@ -199,10 +208,29 @@ class OutboxNotifier extends Notifier<Map<String, OutboxItem>> {
     _kick(itemId);
   }
 
+  /// Discards a message the user deleted before it went out: its record,
+  /// its files and its bubble. Returns the item, or null if it wasn't here.
+  Future<OutboxItem?> cancel(String itemId) async {
+    final item = state[itemId];
+    if (item == null) return null;
+    state = {...state}..remove(itemId);
+    final waker = _wakers[itemId];
+    if (waker != null && !waker.isCompleted) waker.complete();
+    await _store.delete(itemId);
+    try {
+      _messages(item).removeLocalMessage(item.displayedEventId);
+    } catch (_) {}
+    _shown.remove(item.displayedEventId);
+    return item;
+  }
+
   /// Wakes everything waiting: after a reconnect, a resume or a relaunch.
   /// Items that gave up on a passing error get another full round.
   void resumeAll() {
-    if (!_loaded) return;
+    if (!_loaded) {
+      unawaited(ensureLoaded());
+      return;
+    }
     for (final item in state.values.toList()) {
       if (item.failed && !isPermanentOutboxError(item.lastError ?? '')) {
         unawaited(
@@ -278,14 +306,29 @@ class OutboxNotifier extends Notifier<Map<String, OutboxItem>> {
     }
   }
 
+  /// Saves of one item run one after another, newest last.
+  final Map<String, Future<void>> _saves = {};
+
   Future<OutboxItem> _update(OutboxItem item) async {
     if (!state.containsKey(item.id)) return item;
-    await _store.save(item);
-    if (ref.mounted && state.containsKey(item.id)) {
-      state = {...state, item.id: item};
+    state = {...state, item.id: item};
+    final previous = _saves[item.id] ?? Future<void>.value();
+    final save = previous.catchError((_) {}).then((_) {
+      // Cancelled meanwhile: don't bring the record back.
+      if (!state.containsKey(item.id)) return null;
+      return _store.save(item);
+    });
+    _saves[item.id] = save;
+    try {
+      await save;
+    } finally {
+      if (identical(_saves[item.id], save)) _saves.remove(item.id);
     }
     return item;
   }
+
+  bool _sameCommunity(OutboxItem item) =>
+      item.communityKey == communityKeyFor(ref.read(relayConfigProvider));
 
   void _kick(String itemId) {
     if (_running.contains(itemId)) {
@@ -302,6 +345,14 @@ class OutboxNotifier extends Notifier<Map<String, OutboxItem>> {
         _running.remove(itemId);
         _wakers.remove(itemId);
         unawaited(_holdBackground());
+        // A retry or resume that landed while this loop was ending.
+        final item = state[itemId];
+        if (ref.mounted &&
+            item != null &&
+            !item.failed &&
+            _sameCommunity(item)) {
+          _kick(itemId);
+        }
       }),
     );
   }
@@ -340,15 +391,20 @@ class OutboxNotifier extends Notifier<Map<String, OutboxItem>> {
         final permanent = isPermanentOutboxError(error);
         final failed = permanent || attempts >= outboxAttemptsBeforeFailed;
         debugPrint('[Outbox] $itemId attempt $attempts failed: $error');
-        await _update(
-          current.copyWith(
-            attempts: attempts,
-            failed: failed,
-            lastError: error is CommunityChangedError
-                ? 'community changed'
-                : error.toString(),
-          ),
-        );
+        try {
+          await _update(
+            current.copyWith(
+              attempts: attempts,
+              failed: failed,
+              lastError: error is CommunityChangedError
+                  ? 'community changed'
+                  : '${permanent ? _permanentMark : ''}$error',
+            ),
+          );
+        } catch (saveError) {
+          // Disk trouble: the in-memory state is updated; keep retrying.
+          debugPrint('[Outbox] $itemId save failed: $saveError');
+        }
         if (failed) return;
         await _sleep(itemId, outboxBackoff(attempts));
       }
@@ -422,6 +478,7 @@ class OutboxNotifier extends Notifier<Map<String, OutboxItem>> {
   }
 
   Future<void> _finish(OutboxItem item) async {
+    await _saves[item.id]?.catchError((_) {});
     await _store.delete(item.id);
     if (!ref.mounted) return;
     state = {...state}..remove(item.id);
@@ -437,15 +494,15 @@ final outboxProvider =
     );
 
 /// Delivery state of the bubble drawn as [eventId]; null once it is sent.
-final outboxDeliveryProvider = Provider.family<OutboxDelivery?, String>((
-  ref,
-  eventId,
-) {
-  final items = ref.watch(outboxProvider);
-  for (final item in items.values) {
-    if (item.displayedEventId == eventId || item.placeholderId == eventId) {
-      return item.failed ? OutboxDelivery.failed : OutboxDelivery.sending;
-    }
-  }
-  return null;
-});
+/// [signed] is false while it still shows a stand-in (files uploading):
+/// replies, reactions and edits wait until the real event exists.
+final outboxDeliveryProvider = Provider.autoDispose
+    .family<({bool failed, bool signed})?, String>((ref, eventId) {
+      final items = ref.watch(outboxProvider);
+      for (final item in items.values) {
+        if (item.displayedEventId == eventId || item.placeholderId == eventId) {
+          return (failed: item.failed, signed: item.signed != null);
+        }
+      }
+      return null;
+    });

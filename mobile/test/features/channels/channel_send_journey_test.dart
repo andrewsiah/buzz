@@ -26,7 +26,7 @@ final _channel = Channel(
 
 void main() {
   testWidgets('a sent message shows at once, settles, and a rejected one '
-      'comes back to the composer', (tester) async {
+      'stays marked Not sent', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     tester.view.physicalSize = const Size(390, 844);
@@ -77,7 +77,8 @@ void main() {
     await send('hello team');
     expect(find.text('hello team'), findsOneWidget);
     expect(draft(), isEmpty);
-    expect(find.bySemanticsLabel('Sending message'), findsOneWidget);
+    // Feels sent: no spinner while the relay hasn't answered yet.
+    expect(find.bySemanticsLabel('Sending message'), findsNothing);
     final sent = relay.published.where(
       (e) => e.kind == EventKind.streamMessage,
     );
@@ -90,12 +91,14 @@ void main() {
     expect(find.bySemanticsLabel('Sending message'), findsNothing);
     expect(find.byType(SnackBar), findsNothing);
 
+    // A refusal no retry can fix keeps the message on screen, marked, with
+    // the composer free; nothing is dropped.
     relay.rejectNext('blocked: not allowed here');
     await send('nope');
     await tester.pumpAndSettle();
-    expect(find.text('nope'), findsOneWidget, reason: 'only the draft');
-    expect(draft(), 'nope');
-    expect(find.byType(SnackBar), findsOneWidget);
+    expect(find.text('nope'), findsOneWidget, reason: 'the bubble stays');
+    expect(draft(), isEmpty);
+    expect(find.text('Not sent · Tap to retry'), findsOneWidget);
     expect(find.text('hello team'), findsOneWidget);
   });
 }

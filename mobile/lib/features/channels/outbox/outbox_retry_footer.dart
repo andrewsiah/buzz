@@ -20,32 +20,39 @@ class OutboxRetryFooter extends ConsumerWidget {
     final item = outbox.itemForEvent(eventId);
     if (item == null) return const SizedBox.shrink();
     final color = context.colors.error;
-    return Semantics(
-      button: true,
-      label: 'Message not sent. Retry',
-      excludeSemantics: true,
-      child: InkWell(
-        key: ValueKey('outbox-retry-$eventId'),
-        borderRadius: BorderRadius.circular(Radii.sm),
-        onTap: () => outbox.retry(item.id),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: Grid.xxs,
-            vertical: Grid.quarter,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.error_outline, size: 14, color: color),
-              const SizedBox(width: Grid.quarter),
-              Text(
-                'Not sent · Tap to retry',
-                style: context.textTheme.labelSmall?.copyWith(color: color),
+    final style = context.textTheme.labelSmall?.copyWith(color: color);
+    Widget action(String label, String semantics, VoidCallback onTap) =>
+        Semantics(
+          button: true,
+          label: semantics,
+          excludeSemantics: true,
+          child: InkWell(
+            key: ValueKey('outbox-$label-$eventId'),
+            borderRadius: BorderRadius.circular(Radii.sm),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Grid.xxs,
+                vertical: Grid.quarter,
               ),
-            ],
+              child: Text(label, style: style),
+            ),
           ),
+        );
+    return Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        ExcludeSemantics(
+          child: Icon(Icons.error_outline, size: 14, color: color),
         ),
-      ),
+        action(
+          'Not sent · Tap to retry',
+          'Message not sent. Retry',
+          () => outbox.retry(item.id),
+        ),
+        action('Delete', 'Delete unsent message', () => outbox.cancel(item.id)),
+      ],
     );
   }
 }

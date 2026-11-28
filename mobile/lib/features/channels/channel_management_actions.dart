@@ -546,6 +546,14 @@ class ChannelActions {
     required String eventId,
   }) async {
     _ensureCommunityValid();
+    // Not out yet: stop it. If it was signed, the relay may already have it
+    // (lost acknowledgement), so the deletion still goes out.
+    final outbox = _ref.read(outboxProvider.notifier);
+    final pending = outbox.itemForEvent(eventId);
+    if (pending != null) {
+      await outbox.cancel(pending.id);
+      if (pending.signed == null) return;
+    }
     await _signedEventRelay.submit(
       kind: EventKind.deletion,
       content: '',

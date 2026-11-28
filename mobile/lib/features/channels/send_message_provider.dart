@@ -59,6 +59,11 @@ class SendMessage {
 
   /// Send a text message to a channel.
   ///
+  /// By default the message goes through the durable outbox: this returns
+  /// once it is saved and shown, and delivery continues in the background.
+  /// [durable] false publishes directly and throws if the relay refuses
+  /// (for callers with their own fallback, like Siri quick send).
+  ///
   /// For thread replies, pass [parentEventId] and optionally [rootEventId].
   /// If [rootEventId] is null it defaults to [parentEventId] (direct reply to
   /// thread head). Tags are built to match the desktop's `buildReplyTags`
@@ -74,6 +79,7 @@ class SendMessage {
     List<List<String>> mediaTags = const [],
     List<OutboxAttachment> attachments = const [],
     String? outboxId,
+    bool durable = true,
   }) async {
     _ensureDeliveryValid();
     // Use explicitly passed pubkeys, or resolve @mentions against
@@ -134,7 +140,7 @@ class SendMessage {
     _ensureDeliveryValid();
     final enqueue = _enqueue;
     final communityKey = _communityKey;
-    if (enqueue != null && communityKey != null) {
+    if (durable && enqueue != null && communityKey != null) {
       // Durable path: the message is written to disk and shown as sent now;
       // the app-wide outbox uploads, signs once and publishes with retries.
       await enqueue(

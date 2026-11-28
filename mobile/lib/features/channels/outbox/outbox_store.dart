@@ -36,7 +36,9 @@ class OutboxStore {
   Future<void> save(OutboxItem item) async {
     final dir = await _items();
     final file = File('${dir.path}/${item.id}.json');
-    final tmp = File('${dir.path}/${item.id}.json.tmp');
+    final tmp = File(
+      '${dir.path}/${item.id}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+    );
     await tmp.writeAsString(jsonEncode(item.toJson()), flush: true);
     await tmp.rename(file.path);
   }

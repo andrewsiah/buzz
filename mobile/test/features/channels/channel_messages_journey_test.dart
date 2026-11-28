@@ -1,5 +1,6 @@
 import 'package:buzz/features/channels/channel_messages_provider.dart';
 import 'package:buzz/features/channels/channel_typing_provider.dart';
+import 'package:buzz/features/channels/outbox/outbox_provider.dart';
 import 'package:buzz/features/channels/pending_local_messages_provider.dart';
 import 'package:buzz/features/channels/send_message_provider.dart';
 import 'package:buzz/shared/relay/relay.dart';
@@ -113,17 +114,21 @@ void main() {
         settle();
         expect(timeline().where((text) => text == 'hello'), hasLength(1));
 
-        // A rejected send leaves no row and is not stored by the relay.
+        // A refused send is not stored by the relay, and is never dropped:
+        // its row stays, marked failed by the outbox until a retry or Delete.
         relay.rejectNext('blocked: not allowed');
-        Object? failure;
         container
             .read(sendMessageProvider)(channelId: _channel, content: 'nope')
-            .catchError((Object error) => failure = error);
+            .ignore();
         settle();
-        expect(failure, isNotNull);
+        expect(timeline(), contains('nope'));
+        expect(relay.stored.map((e) => e.content), isNot(contains('nope')));
+        final refused = container.read(outboxProvider).values.single;
+        expect(refused.failed, isTrue);
+        container.read(outboxProvider.notifier).cancel(refused.id).ignore();
+        settle();
         expect(pending(), isEmpty);
         expect(timeline(), isNot(contains('nope')));
-        expect(relay.stored.map((e) => e.content), isNot(contains('nope')));
 
         // After a network drop the session reconnects, recovers what it missed
         // and follows the channel again, without duplicating known rows.

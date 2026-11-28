@@ -168,7 +168,13 @@ Future<void> _quickSend(
     }
     for (var attempt = 1; ; attempt++) {
       try {
-        await send(channelId: dm.id, content: content, channel: dm);
+        await send(
+          channelId: dm.id,
+          content: content,
+          channel: dm,
+          // Siri waits for the relay's answer and keeps a draft otherwise.
+          durable: false,
+        );
         return;
       } catch (failure) {
         // Catching up after a reconnect can use the relay's write quota. The

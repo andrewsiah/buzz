@@ -242,6 +242,22 @@ void main() {
     expect(sent('needs a tap').map((e) => e.id).toSet(), hasLength(1));
     expect(stored('needs a tap'), hasLength(1));
     expect(relay.outbox.items, isEmpty);
+
+    // 6. The user can also let a refused message go: Delete removes the
+    // bubble and the record, and nothing is sent later.
+    relay.rejectNext('blocked: slow down');
+    await container()
+        .read(sendMessageProvider)
+        .call(channelId: _channelId, content: 'let it go');
+    await tester.pumpAndSettle();
+    expect(retry, findsOneWidget);
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('let it go'), findsNothing);
+    expect(relay.outbox.items, isEmpty);
+    container().read(outboxProvider.notifier).resumeAll();
+    await tester.pumpAndSettle();
+    expect(stored('let it go'), isEmpty);
   });
 }
 
