@@ -65,7 +65,7 @@ void _readSeedJourney(
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('cold community seeds read state with one saved snapshot', (
+  testWidgets('cold community writes no local seeds: unread matches other devices', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
@@ -102,19 +102,17 @@ void _readSeedJourney(
       tester.element(find.byType(ChannelsPage)),
     );
     final reads = container.read(readStateProvider);
-    expect(reads.contexts, {
-      'channel-0': now - 10,
-      for (var i = 1; i < 400; i++) 'channel-$i': now,
-    });
-    // Ignore hydration saves of the existing mark; landing saves all seeds together.
-    expect(store.nonemptySnapshots.where((count) => count > 1), [400]);
+    // SNACK: no first-landing seeds. They read every conversation without a
+    // synced mark on this device only, hiding unread the web still showed.
+    expect(reads.contexts, {'channel-0': now - 10});
+    expect(store.nonemptySnapshots.where((count) => count > 1), isEmpty);
     expect(
       tester.widget<Text>(find.text('channel-0')).style?.fontWeight,
       FontWeight.w600,
     );
     expect(
       tester.widget<Text>(find.text('channel-1')).style?.fontWeight,
-      FontWeight.w400,
+      FontWeight.w600,
     );
     final saved = ReadStateStorage(prefs).readJournal(
       '${keys.public}:${Uri.encodeComponent('https://seed.example')}',
@@ -126,7 +124,7 @@ void _readSeedJourney(
     // A refresh/rebuild does not re-seed or save unchanged marks.
     await container.read(channelsProvider.notifier).refresh();
     await tester.pumpAndSettle();
-    expect(store.nonemptySnapshots.where((count) => count > 1), [400]);
+    expect(store.nonemptySnapshots.where((count) => count > 1), isEmpty);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

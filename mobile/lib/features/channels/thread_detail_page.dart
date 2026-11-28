@@ -64,6 +64,7 @@ import 'message_content.dart';
 import 'message_media_avatar.dart';
 import 'reaction_row.dart';
 import '../../shared/read_state/read_state_provider.dart';
+import '../catch_up/catch_up_reader.dart';
 import 'outbox/outbox_provider.dart';
 import 'outbox/outbox_retry_footer.dart';
 import 'send_message_provider.dart';
@@ -800,6 +801,11 @@ class ThreadDetailPage extends HookConsumerWidget {
       final notifier = ref.read(readStateProvider.notifier);
       for (final mark in marks.entries) {
         notifier.markContextRead(mark.key, mark.value);
+      }
+      // SNACK: a mention or DM message read here by its own mark syncs as
+      // the channel mark once nothing older stays unread.
+      if (marks.isNotEmpty) {
+        syncReadsInConversation(ref.read(catchUpReaderProvider), channelId);
       }
     }
 

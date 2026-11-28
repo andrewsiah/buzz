@@ -4180,7 +4180,9 @@ void main() {
     });
   }
 
-  testWidgets('waits for read-state readiness before initial seeding', (
+  // SNACK: no first-landing seed. It read every conversation without a
+  // synced mark on this device only, so the phone hid unread the web showed.
+  testWidgets('never seeds local read marks on first landing', (
     tester,
   ) async {
     final channels = [
@@ -4225,7 +4227,7 @@ void main() {
     readState.setReady();
     await tester.pumpAndSettle();
 
-    expect(readState.seededContexts, {'1': 20});
+    expect(readState.seededContexts, isEmpty);
     expect(readState.markedContexts, isEmpty);
   });
 }

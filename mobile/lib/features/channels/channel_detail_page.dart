@@ -108,6 +108,7 @@ import 'message_media_avatar.dart';
 import 'message_skeleton_body.dart';
 import '../../shared/read_state/deferred_read_state_update.dart';
 import '../../shared/read_state/read_state_provider.dart';
+import '../catch_up/catch_up_reader.dart';
 import '../../shared/read_state/read_state_time.dart';
 import 'reaction_row.dart';
 import '../../shared/emoji/recent_emoji_provider.dart';

@@ -386,17 +386,81 @@ void main() {
       expect(_marks(isDm: true, loaded: [mention, b], bottom: b), {
         'activity:$_channel': 200,
         'msg:b': 200,
+        _channel: 200,
       });
     });
 
-    test('in a DM, catch-up does not read messages', () {
+    test('in a DM, catch-up does not read messages; the channel mark does', () {
       final a = _msg('a', 100);
       final b = _msg('b', 200);
       expect(_marks(isDm: true, loaded: [a, b], visible: [a, b], bottom: b), {
         'activity:$_channel': 200,
         'msg:a': 100,
         'msg:b': 200,
+        _channel: 200,
       });
+    });
+
+    // SNACK: `msg:` marks stay on this device, so a DM read only by them
+    // stayed unread on the web. Reading a DM writes its synced channel mark.
+    test('reading a DM writes the synced channel mark through its newest', () {
+      final a = _msg('a', 100);
+      final reply = _msg('r', 300, parentId: 'a', rootId: 'a');
+      final b = _msg('b', 200);
+      expect(
+        _marks(isDm: true, loaded: [a, b, reply], visible: [a])[_channel],
+        300,
+      );
+    });
+
+    test('a DM channel mark never passes the clock', () {
+      final a = _msg('a', 20000);
+      expect(
+        _marks(isDm: true, loaded: [a], visible: [a], now: 15000)[_channel],
+        15000,
+      );
+    });
+
+    test('a DM already read through its newest writes no channel mark', () {
+      final a = _msg('a', 100);
+      expect(
+        _marks(
+          readState: _state({_channel: 100}),
+          isDm: true,
+          loaded: [a],
+          visible: [a],
+        ),
+        isEmpty,
+      );
+    });
+
+    test('a DM marked unread by hand keeps its channel mark', () {
+      final a = _msg('a', 100);
+      final marks = _marks(
+        readState: _state({}, {_channel: _channel}),
+        isDm: true,
+        loaded: [a],
+        visible: [a],
+      );
+      expect(marks.containsKey(_channel), isFalse);
+    });
+
+    test('a DM thread view and a channel never write the channel mark', () {
+      final root = _msg('a', 100);
+      final reply = _msg('r', 200, parentId: 'a', rootId: 'a');
+      expect(
+        _marks(
+          isDm: true,
+          loaded: [root, reply],
+          visible: [reply],
+          threadRootId: 'a',
+        ).containsKey(_channel),
+        isFalse,
+      );
+      expect(
+        _marks(loaded: [root], visible: [root]).containsKey(_channel),
+        isFalse,
+      );
     });
   });
 
