@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import UIKit
 
 private enum MediaSanitizationError: Error {
@@ -11,6 +12,13 @@ enum MediaSanitizer {
   private static let allowedPngAncillaryChunks: Set<String> = [
     "cHRM", "gAMA", "sBIT", "sRGB", "bKGD", "hIST", "tRNS", "sPLT", "acTL", "fcTL", "fdAT",
   ]
+
+  /// Longest edge, in pixels, of a photo sent from the composer. 2048 px is
+  /// sharper than any phone screen shows a chat photo, and keeps a 12-48 MP
+  /// camera photo near 0.5 MB instead of 5-25 MB.
+  static let photoMaxPixelSize = 2048
+  /// JPEG quality for sent photos (0.8 is visually lossless at chat sizes).
+  static let photoJpegQuality: CGFloat = 0.8
 
   static func sanitizeImage(_ image: UIImage, mimeType: String) throws -> Data? {
     switch mimeType {
@@ -27,14 +35,49 @@ enum MediaSanitizer {
     }
   }
 
-  static func encodeJpeg(_ image: UIImage) throws -> Data? {
+  static func encodeJpeg(_ image: UIImage, quality: CGFloat = 1.0) throws -> Data? {
     guard
       let image = renderInSRGB(image),
-      let encoded = image.jpegData(compressionQuality: 1.0)
+      let encoded = image.jpegData(compressionQuality: quality)
     else {
       return nil
     }
     return try scrubJpeg(encoded)
+  }
+
+  /// Decodes a picked photo (JPEG, HEIC, ...) straight to at most
+  /// `maxPixelSize` on its longest edge, upright, and re-encodes it as a
+  /// metadata-free sRGB JPEG. ImageIO's thumbnail decode never builds the
+  /// full-resolution bitmap, so this is fast and light on memory.
+  static func encodePhotoJpeg(
+    _ data: Data,
+    maxPixelSize: Int = photoMaxPixelSize,
+    quality: CGFloat = photoJpegQuality
+  ) throws -> Data? {
+    guard let image = downscaledImage(data, maxPixelSize: maxPixelSize) else { return nil }
+    return try encodeJpeg(image, quality: quality)
+  }
+
+  static func downscaledImage(_ data: Data, maxPixelSize: Int) -> UIImage? {
+    guard
+      let source = CGImageSourceCreateWithData(
+        data as CFData,
+        [kCGImageSourceShouldCache: false] as CFDictionary
+      ),
+      let cgImage = CGImageSourceCreateThumbnailAtIndex(
+        source,
+        0,
+        [
+          kCGImageSourceCreateThumbnailFromImageAlways: true,
+          kCGImageSourceCreateThumbnailWithTransform: true,
+          kCGImageSourceShouldCacheImmediately: true,
+          kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ] as CFDictionary
+      )
+    else {
+      return nil
+    }
+    return UIImage(cgImage: cgImage, scale: 1, orientation: .up)
   }
 
   private static func renderInSRGB(_ image: UIImage) -> UIImage? {
