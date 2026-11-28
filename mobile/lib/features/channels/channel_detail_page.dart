@@ -111,6 +111,8 @@ import '../../shared/read_state/read_state_provider.dart';
 import '../../shared/read_state/read_state_time.dart';
 import 'reaction_row.dart';
 import '../../shared/emoji/recent_emoji_provider.dart';
+import 'outbox/outbox_provider.dart';
+import 'outbox/outbox_retry_footer.dart';
 import 'send_message_provider.dart';
 import '../profile/user_profile_sheet.dart';
 import 'small_avatar.dart';
@@ -687,6 +689,8 @@ class _ResolvedChannelDetailPage extends HookConsumerWidget {
       String content,
       List<String> mentionPubkeys, {
       List<List<String>> mediaTags = const <List<String>>[],
+      List<OutboxAttachment> attachments = const [],
+      String? outboxId,
     }) async {
       if (!placementKnown) {
         ref.invalidate(meGroupsProvider);
@@ -717,6 +721,8 @@ class _ResolvedChannelDetailPage extends HookConsumerWidget {
         mentionPubkeys: recipients,
         channel: resolvedChannel,
         mediaTags: mediaTags,
+        attachments: attachments,
+        outboxId: outboxId,
       );
       donate(
         channelId: channel.id,
@@ -1031,6 +1037,7 @@ class _ResolvedChannelDetailPage extends HookConsumerWidget {
                             ? ''
                             : resolvedChannel.name,
                         onSend: sendHere,
+                        onSendFiles: sendHere,
                       ),
                     ],
                   ),

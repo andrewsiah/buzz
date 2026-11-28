@@ -1001,3 +1001,87 @@ Future<T> _prepareComposerAttachment<T>(
     if (context.mounted) pending.value--;
   }
 }
+
+/// Copies the draft's files into the outbox folder of [outboxId], so the
+/// message keeps them after the chat closes or the app restarts. Images get
+/// their size read from the file header (no full decode) so the bubble lays
+/// out at the right shape straight away.
+Future<List<OutboxAttachment>> _copyAttachmentsToOutbox(
+  OutboxStore store,
+  String outboxId,
+  List<_PendingAttachment> attachments,
+) async {
+  final dir = await store.mediaDir(outboxId);
+  final copies = <OutboxAttachment>[];
+  for (var i = 0; i < attachments.length; i++) {
+    final attachment = attachments[i];
+    final source = attachment.file.path;
+    final name = attachment.file.name.isNotEmpty
+        ? attachment.file.name
+        : source.split('/').last;
+    final dot = name.lastIndexOf('.');
+    final ext = dot >= 0 ? name.substring(dot) : '';
+    final target = '${dir.path}/$i$ext';
+    await File(source).copy(target);
+    final kind = switch (attachment.kind) {
+      _PendingAttachmentKind.image => OutboxAttachmentKind.image,
+      _PendingAttachmentKind.video => OutboxAttachmentKind.video,
+      _PendingAttachmentKind.voiceNote => OutboxAttachmentKind.voiceNote,
+      _PendingAttachmentKind.file => OutboxAttachmentKind.file,
+    };
+    final size = kind == OutboxAttachmentKind.image
+        ? await _imageSize(target)
+        : null;
+    copies.add(
+      OutboxAttachment(
+        path: target,
+        kind: kind,
+        filename: name,
+        durationMs: attachment.duration?.inMilliseconds,
+        waveform: attachment.waveform,
+        width: size?.width,
+        height: size?.height,
+      ),
+    );
+  }
+  return copies;
+}
+
+Future<({int width, int height})?> _imageSize(String path) async {
+  try {
+    final buffer = await ui.ImmutableBuffer.fromFilePath(path);
+    final descriptor = await ui.ImageDescriptor.encoded(buffer);
+    final size = (width: descriptor.width, height: descriptor.height);
+    descriptor.dispose();
+    buffer.dispose();
+    return size;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The send step for a draft with files: copy them into the outbox, hand the
+/// message to [sendFiles] (which saves and shows it), then drop the draft's
+/// own temporary copies.
+ComposeBarOnSend _outboxFileSender(
+  OutboxStore store,
+  List<_PendingAttachment> attachments,
+  Rect? origin,
+  ComposeBarOnSendFiles sendFiles,
+) {
+  final outboxId = newOutboxId();
+  return (content, mentions, {mediaTags = const []}) async {
+    final files = await _copyAttachmentsToOutbox(store, outboxId, attachments);
+    await ComposerSendOrigin.run(
+      origin,
+      () => sendFiles(
+        content,
+        mentions,
+        mediaTags: mediaTags,
+        attachments: files,
+        outboxId: outboxId,
+      ),
+    );
+    await _deleteOwnedAttachments(attachments);
+  };
+}

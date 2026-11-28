@@ -469,7 +469,20 @@ class _ThreadMessage extends HookConsumerWidget {
       currentPubkey: currentPubkey,
       isMember: isMember,
       isArchived: isArchived,
-      child: content,
+      child:
+          ref.watch(outboxDeliveryProvider(message.id)) == OutboxDelivery.failed
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                content,
+                Padding(
+                  padding: const EdgeInsets.only(right: Grid.xxs),
+                  child: OutboxRetryFooter(eventId: message.id),
+                ),
+              ],
+            )
+          : content,
     );
   }
 }

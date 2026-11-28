@@ -64,6 +64,8 @@ import 'message_content.dart';
 import 'message_media_avatar.dart';
 import 'reaction_row.dart';
 import '../../shared/read_state/read_state_provider.dart';
+import 'outbox/outbox_provider.dart';
+import 'outbox/outbox_retry_footer.dart';
 import 'send_message_provider.dart';
 import 'sticky_date_header.dart';
 import 'date_header_scroll_activity.dart';
@@ -972,6 +974,23 @@ class ThreadDetailPage extends HookConsumerWidget {
       parentEventId: threadHead.id,
       rootEventId: effectiveRootId,
     );
+    Future<void> sendReply(
+      String content,
+      List<String> mentionPubkeys, {
+      List<List<String>> mediaTags = const <List<String>>[],
+      List<OutboxAttachment> attachments = const [],
+      String? outboxId,
+    }) => sendMessage.call(
+      channelId: channelId,
+      content: content,
+      mentionPubkeys: mentionPubkeys,
+      channel: channel,
+      parentEventId: threadHead.id,
+      rootEventId: effectiveRootId,
+      mediaTags: mediaTags,
+      attachments: attachments,
+      outboxId: outboxId,
+    );
     // Stable, so rows below the scope aren't rebuilt by every page build.
     final latestAnswerChoice = useRef(answerChoice)..value = answerChoice;
     final stableAnswerChoice = useCallback(
@@ -1139,20 +1158,8 @@ class ThreadDetailPage extends HookConsumerWidget {
                                 ...replies,
                               ],
                         onFocusRequested: followThreadTailFromComposer,
-                        onSend:
-                            (
-                              content,
-                              mentionPubkeys, {
-                              mediaTags = const <List<String>>[],
-                            }) => sendMessage.call(
-                              channelId: channelId,
-                              content: content,
-                              mentionPubkeys: mentionPubkeys,
-                              channel: channel,
-                              parentEventId: threadHead.id,
-                              rootEventId: effectiveRootId,
-                              mediaTags: mediaTags,
-                            ),
+                        onSend: sendReply,
+                        onSendFiles: sendReply,
                       ),
                     ],
                   ),

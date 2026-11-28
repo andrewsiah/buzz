@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:buzz/features/channels/outbox/outbox_provider.dart';
+import 'memory_outbox_store.dart';
 import 'dart:convert';
 import 'dart:math';
 
@@ -54,7 +56,13 @@ class FakeRelay {
 
   String get pubkey => keys.public;
 
-  late final session = RelaySessionNotifier(
+  /// The app's relay connection. [relaunch] replaces it, as killing and
+  /// reopening the app does; the relay's own state stays.
+  late RelaySessionNotifier session = _newSession();
+
+  void relaunch() => session = _newSession();
+
+  RelaySessionNotifier _newSession() => RelaySessionNotifier(
     socketFactory: _openSocket,
     httpClient: MockClient(_handleHttp),
     // The production decoder runs in an isolate, whose result `fakeAsync`
@@ -72,7 +80,11 @@ class FakeRelay {
     relaySessionProvider.overrideWith(() => session),
     relayConfigProvider.overrideWith(() => _FixedRelayConfig(keys.nsec)),
     authProvider.overrideWith(_SignedInAuth.new),
+    outboxStoreProvider.overrideWithValue(outbox),
   ];
+
+  /// What the app's outbox has "on disk"; survives a rebuilt ProviderScope.
+  final outbox = MemoryOutboxStore();
 
   /// Answers the next REQ with a filter [match] accepts with CLOSED [message]
   /// instead of admitting it.
@@ -235,6 +247,14 @@ class FakeRelay {
 
   void _publish(FakeRelaySocket socket, NostrEvent event) {
     published.add(event);
+    // Like the real relay, a resent event is accepted as "duplicate:" and
+    // stored once.
+    if (stored.any((e) => e.id == event.id)) {
+      scheduleMicrotask(
+        () => socket._reply(['OK', event.id, true, 'duplicate:']),
+      );
+      return;
+    }
     final index = _rejections.indexWhere((r) => r.match(event));
     if (index >= 0) {
       final message = _rejections.removeAt(index).message;

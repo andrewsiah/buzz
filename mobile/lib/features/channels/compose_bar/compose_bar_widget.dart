@@ -6,6 +6,9 @@ class ComposeBar extends HookConsumerWidget {
   final String? hintText;
   final ComposeBarOnSend onSend;
 
+  /// If set, files go through the durable outbox and show at once.
+  final ComposeBarOnSendFiles? onSendFiles;
+
   /// Temporarily freezes composition while its destination is being changed.
   final bool interactionLocked;
 
@@ -47,6 +50,7 @@ class ComposeBar extends HookConsumerWidget {
     this.onFocusRequested,
     this.prefillScopeMessages,
     required this.onSend,
+    this.onSendFiles,
   });
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -690,7 +694,8 @@ class ComposeBar extends HookConsumerWidget {
 
       isSending.value = true;
       try {
-        if (queuedAttachments.isEmpty) {
+        final viaOutbox = queuedAttachments.isNotEmpty && onSendFiles != null;
+        if (queuedAttachments.isEmpty || viaOutbox) {
           if (!context.mounted) return;
           await _sendTextOnlyDraft(
             context: context,
@@ -707,8 +712,16 @@ class ComposeBar extends HookConsumerWidget {
               customEmoji: customEmoji,
             ),
             outgoing: outgoing,
-            onSend: sendWithOrigin,
+            onSend: viaOutbox
+                ? _outboxFileSender(
+                    ref.read(outboxStoreProvider),
+                    queuedAttachments,
+                    submittedOrigin,
+                    onSendFiles!,
+                  )
+                : sendWithOrigin,
             messenger: messenger,
+            restoreAttachments: () => attachments.value = queuedAttachments,
           );
           return;
         }

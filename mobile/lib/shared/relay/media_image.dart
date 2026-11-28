@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -12,6 +13,7 @@ import 'package:buzz/shared/http/app_http_client.dart';
 import '../hosted/hosted_relay_auth.dart';
 import '../utils/bounded_fetch.dart';
 import 'media_auth.dart';
+import 'local_media_aliases.dart';
 import 'media_disk_cache.dart';
 
 /// Shared, keep-alive HTTP client for media fetches. One client per container
@@ -788,6 +790,8 @@ class MediaImage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final localPath = LocalMediaAliases.pathFor(url);
+    if (localPath != null) return _localImage(context, localPath);
     final auth = ref.watch(mediaGetAuthServiceProvider);
     final client = ref.watch(mediaHttpClientProvider);
     final diskCache = ref.watch(mediaDiskCacheProvider);
@@ -887,6 +891,39 @@ class MediaImage extends ConsumerWidget {
         constraints.biggest.longestSide *
         MediaQuery.devicePixelRatioOf(context);
     return longest <= thumbnailMaxPhysicalSize;
+  }
+
+  /// Draws a file this device already has (a just-sent photo). The image
+  /// provider is the same for the stand-in and the uploaded URL, so the image
+  /// cache serves the swap without a blank frame.
+  Widget _localImage(BuildContext context, String path) {
+    Widget draw(int? cacheWidth) => Image(
+      image: ResizeImage.resizeIfNeeded(
+        cacheWidth,
+        null,
+        FileImage(File(path)),
+      ),
+      fit: fit,
+      width: width,
+      height: height,
+      semanticLabel: semanticLabel,
+      errorBuilder: errorBuilder,
+      frameBuilder: frameBuilder,
+      filterQuality: filterQuality,
+      gaplessPlayback: true,
+    );
+    if (decodeWidth != null) return draw(_physicalWidth(context, decodeWidth!));
+    if (!boundDecodeToLayout) return draw(null);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth = constraints.maxWidth;
+        return draw(
+          maxWidth.isFinite && maxWidth > 0
+              ? _physicalWidth(context, maxWidth)
+              : null,
+        );
+      },
+    );
   }
 
   int _physicalWidth(BuildContext context, double logicalWidth) {

@@ -11,6 +11,7 @@ import 'me/me_messages_provider.dart';
 import 'channel_messages_provider.dart';
 import 'message_mention_pubkeys.dart';
 import 'local_message_send_animation_provider.dart';
+import 'outbox/outbox_provider.dart';
 
 /// Sends messages by signing an event with the user's nsec and publishing it
 /// over the relay's NIP-42-authenticated WebSocket session.
@@ -24,6 +25,9 @@ class SendMessage {
   final void Function(String channelId, String eventId) _completeLocalMessage;
   final void Function(String channelId, String eventId) _removeLocalMessage;
   final bool Function()? _isDeliveryValid;
+  final Future<void> Function(OutboxItem item)? _enqueue;
+  final String Function()? _communityKey;
+  final bool _personal;
 
   SendMessage({
     required SignedEventRelay signedEventRelay,
@@ -37,7 +41,13 @@ class SendMessage {
     completeLocalMessage,
     required void Function(String channelId, String eventId) removeLocalMessage,
     bool Function()? isDeliveryValid,
-  }) : _signedEventRelay = signedEventRelay,
+    Future<void> Function(OutboxItem item)? enqueue,
+    String Function()? communityKey,
+    bool personal = false,
+  }) : _enqueue = enqueue,
+       _communityKey = communityKey,
+       _personal = personal,
+       _signedEventRelay = signedEventRelay,
        _fetchMembers = fetchMembers,
        _readUserCache = readUserCache,
        _addLocalMessage = addLocalMessage,
@@ -62,6 +72,8 @@ class SendMessage {
     List<String>? mentionPubkeys,
     Channel? channel,
     List<List<String>> mediaTags = const [],
+    List<OutboxAttachment> attachments = const [],
+    String? outboxId,
   }) async {
     _ensureDeliveryValid();
     // Use explicitly passed pubkeys, or resolve @mentions against
@@ -103,7 +115,12 @@ class SendMessage {
       references: references,
       members: normalizedMentions.isEmpty
           ? const {}
-          : await _recipientMembers(channelId, dmRecipientPubkeys, selfLower),
+          : await _recipientMembers(
+              channelId,
+              dmRecipientPubkeys,
+              selfLower,
+              normalizedMentions,
+            ),
     );
 
     final tags = <List<String>>[
@@ -115,6 +132,29 @@ class SendMessage {
     ];
 
     _ensureDeliveryValid();
+    final enqueue = _enqueue;
+    final communityKey = _communityKey;
+    if (enqueue != null && communityKey != null) {
+      // Durable path: the message is written to disk and shown as sent now;
+      // the app-wide outbox uploads, signs once and publishes with retries.
+      await enqueue(
+        OutboxItem(
+          id: outboxId ?? newOutboxId(),
+          communityKey: communityKey(),
+          channelId: channelId,
+          personal: _personal,
+          kind: EventKind.streamMessage,
+          createdAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+          text: content,
+          tags: tags,
+          attachments: attachments,
+        ),
+      );
+      return;
+    }
+    if (attachments.isNotEmpty) {
+      throw StateError('Attachments need the outbox');
+    }
     NostrEvent? localMessage;
     try {
       await _signedEventRelay.submit(
@@ -148,7 +188,7 @@ class SendMessage {
   ) async {
     List<ChannelMember>? members;
     try {
-      members = await _fetchMembers(channelId);
+      members = await _membersQuickly(channelId);
     } catch (_) {
       // Fall back to metadata below so an unavailable membership query does
       // not block ordinary DM sends.
@@ -169,15 +209,28 @@ class SendMessage {
     String channelId,
     Set<String>? dmRecipientPubkeys,
     String? self,
+    List<String> chosen,
   ) async {
-    final members =
-        dmRecipientPubkeys ??
-        {
-          for (final member in await _fetchMembers(channelId))
-            member.pubkey.toLowerCase(),
-        };
+    Set<String> members;
+    try {
+      members =
+          dmRecipientPubkeys ??
+          {
+            for (final member in await _membersQuickly(channelId))
+              member.pubkey.toLowerCase(),
+          };
+    } catch (_) {
+      // Offline or slow: the composer only offers people it already knows,
+      // so send rather than hold the message hostage to a member list.
+      members = {for (final pk in chosen) pk.toLowerCase()};
+    }
     return {...members, ?self};
   }
+
+  /// Members for resolving recipients, without making Send wait on a slow
+  /// or missing connection.
+  Future<List<ChannelMember>> _membersQuickly(String channelId) =>
+      _fetchMembers(channelId).timeout(const Duration(seconds: 2));
 
   void _ensureDeliveryValid() {
     if (_isDeliveryValid?.call() == false) {
@@ -203,7 +256,7 @@ class SendMessage {
     // Try to get channel member pubkeys for scoped resolution.
     Set<String>? memberPubkeys;
     try {
-      final members = await _fetchMembers(channelId);
+      final members = await _membersQuickly(channelId);
       memberPubkeys = {for (final m in members) m.pubkey.toLowerCase()};
     } catch (_) {
       // Non-fatal — fall through to unscoped cache lookup.
@@ -290,5 +343,8 @@ SendMessage _sender(Ref ref, {bool personal = false}) {
       return currentConfig.baseUrl == config.baseUrl &&
           currentConfig.nsec == config.nsec;
     },
+    enqueue: (item) => ref.read(outboxProvider.notifier).enqueue(item),
+    communityKey: () => communityKeyFor(config),
+    personal: personal,
   );
 }
