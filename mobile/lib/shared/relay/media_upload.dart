@@ -36,6 +36,18 @@ const _requiresLegacyMediaStoragePermissionMethod =
 const _readClipboardImageMethod = 'readClipboardImage';
 const _clipboardHasImageMethod = 'clipboardHasImage';
 const _uploadAuthKind = 24242;
+
+/// Uploads one person runs at once. The relay allows two per person per
+/// community (`BUZZ_MEDIA_MAX_CONCURRENT_UPLOADS_PER_PUBKEY`, default 2) and
+/// answers 429 past that, so more would only fail.
+const maxConcurrentMediaUploads = 2;
+
+/// Waits before retrying an upload the relay refused as busy (429).
+const _uploadBusyRetryDelays = [
+  Duration(milliseconds: 300),
+  Duration(milliseconds: 800),
+  Duration(milliseconds: 1500),
+];
 const _uploadAuthLifetimeSeconds = 60;
 const _heicBrands = {
   'heic',
@@ -250,6 +262,8 @@ class MediaUploadService {
   final DateTime Function() _now;
   final http.Client _http;
   final bool _ownsHttpClient;
+  final _uploadSlots = _UploadSlots(maxConcurrentMediaUploads);
+  final Future<void> Function(Duration) _delay;
 
   MediaUploadService({
     required String baseUrl,
@@ -266,7 +280,9 @@ class MediaUploadService {
     ReadClipboardImage? readClipboardImage,
     DateTime Function()? now,
     http.Client? httpClient,
+    Future<void> Function(Duration)? delay,
   }) : _baseUrl = baseUrl,
+       _delay = delay ?? Future<void>.delayed,
        _nsec = nsec,
        _pickGalleryImage = pickGalleryImage,
        _pickGalleryImages =
@@ -560,24 +576,18 @@ class MediaUploadService {
     }
 
     final sha256 = _sha256Hex(bytes);
-    var response = await _sendUploadRequest(
-      bytes: bytes,
-      mimeType: mimeType,
-      sha256: sha256,
-      path: _mediaUploadPath,
-      onProgress: onProgress,
-      cancellationToken: cancellationToken,
-    );
-    if (response.statusCode == HttpStatus.notFound ||
-        response.statusCode == HttpStatus.methodNotAllowed) {
-      response = await _sendUploadRequest(
+    await _uploadSlots.acquire();
+    final http.Response response;
+    try {
+      response = await _sendUploadWithBusyRetry(
         bytes: bytes,
         mimeType: mimeType,
         sha256: sha256,
-        path: _legacyMediaUploadPath,
         onProgress: onProgress,
         cancellationToken: cancellationToken,
       );
+    } finally {
+      _uploadSlots.release();
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       if (_allowedImageMimeTypes.contains(mimeType) &&
@@ -593,6 +603,48 @@ class MediaUploadService {
     return BlobDescriptor.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     );
+  }
+
+  /// Sends one upload, retrying briefly while the relay says this person
+  /// already has as many uploads running as it allows (429), e.g. from
+  /// another device.
+  Future<http.Response> _sendUploadWithBusyRetry({
+    required Uint8List bytes,
+    required String mimeType,
+    required String sha256,
+    ValueChanged<double>? onProgress,
+    UploadCancellationToken? cancellationToken,
+  }) async {
+    for (var attempt = 0; ; attempt++) {
+      _throwIfCancelled(cancellationToken);
+      var response = await _sendUploadRequest(
+        bytes: bytes,
+        mimeType: mimeType,
+        sha256: sha256,
+        path: _mediaUploadPath,
+        onProgress: onProgress,
+        cancellationToken: cancellationToken,
+      );
+      if (response.statusCode == HttpStatus.notFound ||
+          response.statusCode == HttpStatus.methodNotAllowed) {
+        response = await _sendUploadRequest(
+          bytes: bytes,
+          mimeType: mimeType,
+          sha256: sha256,
+          path: _legacyMediaUploadPath,
+          onProgress: onProgress,
+          cancellationToken: cancellationToken,
+        );
+      }
+      if (response.statusCode != HttpStatus.tooManyRequests ||
+          attempt >= _uploadBusyRetryDelays.length) {
+        return response;
+      }
+      await Future.any([
+        _delay(_uploadBusyRetryDelays[attempt]),
+        if (cancellationToken != null) cancellationToken.whenCancelled,
+      ]);
+    }
   }
 
   Future<http.Response> _sendUploadRequest({
@@ -740,6 +792,32 @@ class MediaUploadService {
       throw Exception('failed to sanitize image for upload');
     }
     return sanitizedBytes;
+  }
+}
+
+/// A first-come, first-served pool of upload slots.
+class _UploadSlots {
+  int _free;
+  final _waiting = <Completer<void>>[];
+
+  _UploadSlots(this._free);
+
+  Future<void> acquire() {
+    if (_free > 0) {
+      _free -= 1;
+      return Future<void>.value();
+    }
+    final waiter = Completer<void>();
+    _waiting.add(waiter);
+    return waiter.future;
+  }
+
+  void release() {
+    if (_waiting.isNotEmpty) {
+      _waiting.removeAt(0).complete();
+    } else {
+      _free += 1;
+    }
   }
 }
 

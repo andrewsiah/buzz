@@ -4,6 +4,7 @@ import 'package:buzz/features/catch_up/catch_up_card.dart';
 import 'package:buzz/features/catch_up/catch_up_messages.dart';
 import 'package:buzz/features/catch_up/catch_up_sources.dart';
 import 'package:buzz/features/channels/channel.dart';
+import 'package:buzz/shared/profile/user_profile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -30,6 +31,7 @@ final author = 'b' * 64;
 List<Override> cardOverrides({
   List<CatchUpMessage>? timeline,
   String reply = 'thread reply',
+  Map<String, UserProfile> profiles = const {},
 }) => [
   catchUpEvidenceProvider.overrideWithValue(const {}),
   catchUpMuteProvider.overrideWithValue(
@@ -39,7 +41,7 @@ List<Override> cardOverrides({
     (ref, _) =>
         (_) => 'Ada',
   ),
-  catchUpProfilesProvider.overrideWithValue(const {}),
+  catchUpProfilesProvider.overrideWithValue(profiles),
   catchUpTimelineProvider.overrideWith(
     (ref, _) => AsyncData(
       timeline ??

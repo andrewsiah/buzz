@@ -13,6 +13,7 @@ class CatchUpMessage {
     required this.content,
     required this.createdAt,
     this.replyCount = 0,
+    this.tags = const [],
   });
 
   final String id;
@@ -22,6 +23,10 @@ class CatchUpMessage {
 
   /// Replies in this message's thread, for a conversation card's rows.
   final int replyCount;
+
+  /// The shown version's tags (its latest edit's, else its own), as the
+  /// channel page reads them: `imeta` for attachments, `p` for mentions.
+  final List<List<String>> tags;
 }
 
 CatchUpMessage _messageOf(_Shown shown, {int replyCount = 0}) => CatchUpMessage(
@@ -30,10 +35,11 @@ CatchUpMessage _messageOf(_Shown shown, {int replyCount = 0}) => CatchUpMessage(
   content: shown.content,
   createdAt: shown.event.createdAt,
   replyCount: replyCount,
+  tags: shown.tags,
 );
 
 /// A message event and the content it shows after edits.
-typedef _Shown = ({NostrEvent event, String content});
+typedef _Shown = ({NostrEvent event, String content, List<List<String>> tags});
 
 String? _target(NostrEvent event) => event.tags
     .lastWhere(
@@ -81,7 +87,11 @@ List<_Shown> _folded(Iterable<NostrEvent> events) {
       if (EventKind.channelMessageEventKinds.contains(event.kind) &&
           !deleted.contains(event.id) &&
           seen.add(event.id))
-        (event: event, content: edits[event.id]?.content ?? event.content),
+        (
+          event: event,
+          content: edits[event.id]?.content ?? event.content,
+          tags: edits[event.id]?.tags ?? event.tags,
+        ),
   ]..sort((a, b) => a.event.createdAt.compareTo(b.event.createdAt));
   return messages;
 }

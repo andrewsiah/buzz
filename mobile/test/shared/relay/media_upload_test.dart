@@ -1220,6 +1220,126 @@ void main() {
       expect(filename, isNot(contains('\\')));
       expect(utf8.encode(filename).length, lessThanOrEqualTo(255));
     });
+
+    test('runs at most two uploads at once, the relay\'s per-person cap', () async {
+      var inFlight = 0;
+      var maxInFlight = 0;
+      final releases = <Completer<void>>[];
+      final client = http_testing.MockClient((request) async {
+        inFlight += 1;
+        maxInFlight = inFlight > maxInFlight ? inFlight : maxInFlight;
+        final release = Completer<void>();
+        releases.add(release);
+        await release.future;
+        inFlight -= 1;
+        return http.Response(
+          jsonEncode({
+            'url': 'https://relay.example/media/x.png',
+            'sha256': request.headers['X-SHA-256'],
+            'size': request.bodyBytes.length,
+            'type': 'image/png',
+            'uploaded': 1,
+          }),
+          200,
+        );
+      });
+      final service = MediaUploadService(
+        baseUrl: 'https://relay.example',
+        nsec: nostr.Keys.generate().nsec,
+        httpClient: client,
+        pickGalleryVideo: () async => null,
+        pickGalleryImage: () async => null,
+      );
+
+      final uploads = [
+        for (var i = 0; i < 3; i++)
+          service.uploadBytes(
+            Uint8List.fromList([..._pngBytes, i]),
+            mimeType: 'image/png',
+          ),
+      ];
+      await pumpEventQueue();
+      expect(releases, hasLength(2));
+      releases.first.complete();
+      await pumpEventQueue();
+      expect(releases, hasLength(3));
+      for (final release in releases.skip(1)) {
+        release.complete();
+      }
+      final descriptors = await Future.wait(uploads);
+
+      expect(descriptors, hasLength(3));
+      expect(maxInFlight, 2);
+    });
+
+    test('retries an upload the relay refuses as busy (429)', () async {
+      var attempts = 0;
+      final delays = <Duration>[];
+      final authHeaders = <String?>[];
+      final client = http_testing.MockClient((request) async {
+        attempts += 1;
+        authHeaders.add(request.headers['Authorization']);
+        if (attempts < 3) {
+          return http.Response('{"error":"upload concurrency limit reached"}', 429);
+        }
+        return http.Response(
+          jsonEncode({
+            'url': 'https://relay.example/media/x.png',
+            'sha256': request.headers['X-SHA-256'],
+            'size': request.bodyBytes.length,
+            'type': 'image/png',
+            'uploaded': 1,
+          }),
+          200,
+        );
+      });
+      final service = MediaUploadService(
+        baseUrl: 'https://relay.example',
+        nsec: nostr.Keys.generate().nsec,
+        httpClient: client,
+        pickGalleryVideo: () async => null,
+        pickGalleryImage: () async => null,
+        delay: (duration) async => delays.add(duration),
+      );
+
+      final descriptor = await service.uploadBytes(
+        _pngBytes,
+        mimeType: 'image/png',
+      );
+
+      expect(descriptor.url, 'https://relay.example/media/x.png');
+      expect(attempts, 3);
+      expect(delays, hasLength(2));
+      expect(authHeaders.every((header) => header != null), isTrue);
+    });
+
+    test('gives up after a few busy (429) answers', () async {
+      var attempts = 0;
+      final service = MediaUploadService(
+        baseUrl: 'https://relay.example',
+        nsec: nostr.Keys.generate().nsec,
+        httpClient: http_testing.MockClient((request) async {
+          attempts += 1;
+          return http.Response('{"error":"busy"}', 429);
+        }),
+        pickGalleryVideo: () async => null,
+        pickGalleryImage: () async => null,
+        delay: (_) async {},
+      );
+
+      await expectLater(
+        service.uploadBytes(_pngBytes, mimeType: 'image/png'),
+        throwsA(isA<Exception>()),
+      );
+      expect(attempts, 4);
+
+      // The slot is released after a failure: the next upload still runs.
+      await expectLater(
+        service.uploadBytes(_pngBytes, mimeType: 'image/png'),
+        throwsA(isA<Exception>()),
+      );
+      expect(attempts, 8);
+    });
   });
 
   group('uploadVoiceNote', () {

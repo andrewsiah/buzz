@@ -37,6 +37,7 @@ class _MessageList extends ConsumerWidget {
             _MessageRow(
               message: row,
               author: labelFor(row.pubkey),
+              labelFor: labelFor,
               profiles: profiles,
               ownMessage:
                   viewer != null &&
@@ -57,6 +58,7 @@ class _MessageRow extends StatelessWidget {
   const _MessageRow({
     required this.message,
     required this.author,
+    required this.labelFor,
     required this.profiles,
     required this.ownMessage,
     required this.onOpen,
@@ -65,6 +67,7 @@ class _MessageRow extends StatelessWidget {
 
   final CatchUpMessage message;
   final String author;
+  final String Function(String pubkey) labelFor;
   final Map<String, UserProfile> profiles;
 
   /// The viewer's own message: its choice cards only list, as in chat.
@@ -79,6 +82,10 @@ class _MessageRow extends StatelessWidget {
         ? null
         : (option) =>
               choiceSender(option: option, authorPubkey: message.pubkey);
+    final mentioned = {
+      for (final pubkey in mentionedPubkeysFromTags(message.tags))
+        pubkey.toLowerCase(),
+    };
     final replies = message.replyCount == 1
         ? '1 reply'
         : '${message.replyCount} replies';
@@ -126,16 +133,26 @@ class _MessageRow extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: Grid.quarter),
-                  for (final segment in splitSnackBlocks(message.content))
-                    if (segment.language case final language?)
-                      SnackBlock(
-                        language: language,
-                        code: segment.text,
-                        choiceKey: message.id,
-                        onChoice: answerChoice,
-                      )
-                    else
-                      Text(segment.text, style: context.textTheme.bodyLarge),
+                  // The channel page's renderer: Markdown, mentions, cards,
+                  // and attachments (imeta and media links) as previews.
+                  MessageContent(
+                    content: message.content,
+                    tags: message.tags,
+                    // Text binds by plain profile names, as on the channel
+                    // page; the contextual label is presentation only.
+                    mentionNames: {
+                      for (final pubkey in mentioned)
+                        pubkey: ?profiles[pubkey]?.displayName,
+                    },
+                    mentionLabels: {
+                      for (final pubkey in mentioned) pubkey: labelFor(pubkey),
+                    },
+                    choiceKey: message.id,
+                    onChoice: answerChoice,
+                    baseStyle: messageBodyTextStyle.copyWith(
+                      color: context.colors.onSurface,
+                    ),
+                  ),
                   if (onOpenThread != null)
                     TextButton(
                       style: TextButton.styleFrom(
