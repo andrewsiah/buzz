@@ -191,6 +191,35 @@ Future<String?> _openSystemBrowser(Uri url) =>
 bool get snackGoogleSupported =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
+/// Apple's sign-in sheet: takes the sha256 hex of a nonce, returns
+/// `{identityToken, name}`, or null when the person cancelled.
+typedef SnackAppleAuthorizer =
+    Future<Map<String, String>?> Function(String hashedNonce);
+
+const _appleChannel = MethodChannel('snack/apple_sign_in');
+
+Future<Map<String, String>?> _openAppleSheet(String hashedNonce) async {
+  try {
+    final result = await _appleChannel.invokeMapMethod<String, Object?>(
+      'start',
+      {'nonce': hashedNonce},
+    );
+    if (result == null) return null;
+    return {
+      for (final entry in result.entries)
+        if (entry.value is String) entry.key: entry.value! as String,
+    };
+  } on PlatformException catch (error) {
+    if (error.code == 'cancelled') return null;
+    rethrow;
+  }
+}
+
+/// Sign in with Apple is offered on iOS, where App Review asks for it next to
+/// Google (guideline 4.8).
+bool get snackAppleSupported =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
 /// The name a new Snack account shows as: its Snack [name], else the part of
 /// its [email] before the @. Empty when neither has one.
 String snackAccountDisplayName(String name, String email) {
@@ -207,10 +236,12 @@ class SnackAccount {
     http.Client Function()? client,
     FlutterSecureStorage? storage,
     SnackBrowser? browser,
+    SnackAppleAuthorizer? apple,
     Uri? origin,
   }) : _client = client ?? newAppHttpClient,
        _storage = storage ?? accountSecureStorage,
        _browser = browser ?? _openSystemBrowser,
+       _apple = apple ?? _openAppleSheet,
        origin = origin ?? snackOrigin;
 
   static const _sessionKey = 'snack_session_v1';
@@ -221,6 +252,7 @@ class SnackAccount {
   final http.Client Function() _client;
   final FlutterSecureStorage _storage;
   final SnackBrowser _browser;
+  final SnackAppleAuthorizer _apple;
   final Uri origin;
 
   Uri _url(String path, [Map<String, String>? query]) =>
@@ -333,6 +365,43 @@ class SnackAccount {
         'Google sign-in didn’t finish. Try again.',
       );
     }
+    return true;
+  }
+
+  /// Apple's sign-in sheet, then the server checks Apple's identity token
+  /// against the raw nonce only this app holds. Returns false when the person
+  /// cancelled.
+  Future<bool> signInWithApple({String? rawNonce}) async {
+    final nonce = rawNonce ?? SnackPkce.generate().verifier;
+    final hashed = sha256.convert(utf8.encode(nonce)).toString();
+    Map<String, String>? credential;
+    try {
+      credential = await _apple(hashed);
+    } on Exception {
+      // PlatformException, or MissingPluginException on a build without the
+      // native bridge: both mean the sheet couldn't open.
+      throw const SnackAccountException(
+        'Couldn’t open Sign in with Apple. Try email instead.',
+      );
+    }
+    if (credential == null) return false;
+    final token = credential['identityToken'];
+    if (token == null || token.isEmpty) {
+      throw const SnackAccountException(
+        'Apple sign-in didn’t finish. Try again.',
+      );
+    }
+    final response = await _send(
+      'POST',
+      '/api/auth/apple',
+      body: {
+        'identityToken': token,
+        'nonce': nonce,
+        if ((credential['name'] ?? '').trim().isNotEmpty)
+          'name': credential['name']!.trim(),
+      },
+    );
+    await _keepSession(response);
     return true;
   }
 

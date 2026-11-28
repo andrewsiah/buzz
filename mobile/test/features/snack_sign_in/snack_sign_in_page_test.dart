@@ -6,6 +6,7 @@ import 'package:buzz/shared/hosted/known_community_sync_provider.dart';
 import 'package:buzz/shared/snack/snack_account.dart';
 import 'package:buzz/shared/snack/snack_sign_in.dart';
 import 'package:buzz/shared/theme/theme.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +46,16 @@ class _Server {
           200,
           headers: {'set-cookie': 'snack_session=u.1.sig; Path=/; HttpOnly'},
         );
+      case '/api/auth/apple':
+        final body = jsonDecode(request.body) as Map;
+        if (body['identityToken'] != 'apple-token') {
+          return http.Response('{"error":"bad"}', 401);
+        }
+        return http.Response(
+          '{"signedIn":true}',
+          200,
+          headers: {'set-cookie': 'snack_session=u.1.sig; Path=/; HttpOnly'},
+        );
       case '/api/me':
         if (request.headers['cookie'] != 'snack_session=u.1.sig') {
           return http.Response('{"error":"signed_out"}', 401);
@@ -65,6 +76,7 @@ void main() {
     WidgetTester tester,
     _Server server, {
     required SnackInviteClaimer claimer,
+    SnackAppleAuthorizer? apple,
   }) async {
     final storage = CommunityStorage(secure: FakeSecureStorage());
     final container = ProviderContainer(
@@ -75,6 +87,7 @@ void main() {
           SnackAccount(
             origin: Uri.parse('https://snack.example.org'),
             client: () => MockClient(server.handle),
+            apple: apple,
           ),
         ),
         snackInviteClaimerProvider.overrideWithValue(claimer),
@@ -177,6 +190,39 @@ void main() {
       expect(auth?.community?.relayUrl, 'wss://welcome.example.org');
     },
   );
+
+  testWidgets('Sign in with Apple sits beside Google on iOS and signs in', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final server = _Server({
+      'email': 'maya@privaterelay.appleid.com',
+      'secretKey': _hex,
+      'communities': [
+        {'url': 'https://team.example.org', 'name': 'Team'},
+      ],
+    });
+    final (container, storage) = await pump(
+      tester,
+      server,
+      claimer: (_, _, _) async => fail('no claim expected'),
+      apple: (_) async => {'identityToken': 'apple-token', 'name': 'Maya'},
+    );
+    expect(find.text('Continue with Apple'), findsOneWidget);
+    expect(find.text('Continue with Google'), findsOneWidget);
+    // Landing pulls in iOS-only platform plugins; the tap is what's under
+    // test, so the rest runs on the default test platform.
+    await tester.tap(find.byKey(const Key('snack-sign-in-apple')));
+    debugDefaultTargetPlatformOverride = null;
+    await tester.pumpAndSettle();
+    final saved = await storage.loadAll();
+    expect(saved.single.relayUrl, 'wss://team.example.org');
+    expect(
+      container.read(authProvider).value?.status,
+      AuthStatus.authenticated,
+    );
+  });
 
   testWidgets('returning account: every community saved, first one opened', (
     tester,

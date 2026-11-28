@@ -58,6 +58,7 @@ import os.log
   private var identityFilePlugin: IdentityFilePlugin?
   private var hostedHpkeChannel: FlutterMethodChannel?
   private var browserAuthBridge: BuzzBrowserAuthBridge?
+  private var appleSignInBridge: SnackAppleSignInBridge?
   private var huddleMediaPlugin: HuddleMediaPlugin?
 
   override func application(
@@ -103,6 +104,7 @@ import os.log
     shareSuggestions?.attach(messenger: messenger)
     QuickSendBridge.shared.attach(messenger: messenger)
     browserAuthBridge = BuzzBrowserAuthBridge(messenger: messenger)
+    appleSignInBridge = SnackAppleSignInBridge(messenger: messenger)
     hostedHpkeChannel = FlutterMethodChannel(name: "buzz/hosted_hpke", binaryMessenger: messenger)
     hostedHpkeChannel?.setMethodCallHandler { call, result in
       if call.method == "isSupported" {

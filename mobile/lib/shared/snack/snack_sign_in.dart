@@ -110,7 +110,7 @@ Future<void> claimSnackInvite(
   }
 }
 
-/// Email-code and Google sign-in to Snack, then saves every community on the
+/// Email-code, Apple and Google sign-in to Snack, then saves every community on the
 /// account (or joins the default one) signed in with the account key.
 class SnackSignInNotifier extends Notifier<SnackSignInState> {
   @override
@@ -159,6 +159,21 @@ class SnackSignInNotifier extends Notifier<SnackSignInState> {
     state = state.copyWith(busy: true);
     try {
       if (!await _account.signInWithGoogle()) {
+        state = state.copyWith(busy: false);
+        return;
+      }
+    } on SnackAccountException catch (error) {
+      state = state.copyWith(busy: false, error: error.message);
+      return;
+    }
+    await _land();
+  }
+
+  Future<void> signInWithApple() async {
+    if (state.busy) return;
+    state = state.copyWith(busy: true);
+    try {
+      if (!await _account.signInWithApple()) {
         state = state.copyWith(busy: false);
         return;
       }
