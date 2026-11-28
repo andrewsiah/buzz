@@ -91,15 +91,27 @@ class _ComposeBarLayout extends HookWidget {
     );
   }
 
+  // Like ChatGPT: an empty composer shows only the mic, in Send's place.
+  // Once there is text or an attachment, Send takes that place and the mic
+  // moves just left of it, so you can still talk to add to what's there.
   Widget _sendSlot() {
     final dictate = onDictate;
-    if (dictate != null && !canSend && !isSending && !hasPendingUploads) {
-      return _DictationMicButton(onTap: dictate);
-    }
-    return _SendButton(
+    final sendButton = _SendButton(
       isDisabled: !canSend || hasPendingUploads,
       isSending: isSending,
       onTap: onSend,
+    );
+    if (dictate == null || isSending) return sendButton;
+    if (!canSend && !hasPendingUploads) {
+      return _DictationMicButton(onTap: dictate);
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _DictationMicButton(onTap: dictate, besideSend: true),
+        const SizedBox(width: Grid.xxs),
+        sendButton,
+      ],
     );
   }
 

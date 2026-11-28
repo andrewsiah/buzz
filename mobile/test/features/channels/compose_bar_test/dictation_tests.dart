@@ -94,7 +94,13 @@ void dictationTests() {
     expect(dictations[1].log, ['start', 'stop', 'dispose']);
     final field = tester.widget<TextField>(find.byType(TextField));
     expect(field.controller!.text, 'hello there');
-    expect(mic, findsNothing);
+    // With text, Send takes the mic's place and the mic sits just left of it.
+    expect(mic, findsOneWidget);
+    expect(send.hitTestable(), findsOneWidget);
+    expect(
+      tester.getCenter(mic).dx,
+      lessThan(tester.getCenter(send.hitTestable()).dx),
+    );
     expect(sent, isEmpty);
     await tester.tap(send.hitTestable().first);
     await tester.pumpAndSettle();
@@ -173,5 +179,109 @@ void dictationTests() {
       findsOneWidget,
     );
     expect(mic, findsOneWidget);
+  });
+
+  testWidgets('like ChatGPT: Send plus a mic once there is text or a photo, '
+      'and talking adds to what is there', (tester) async {
+    final sent = <({String content, List<List<String>> media})>[];
+    final heard = <String>['with context', 'and more', 'photo note'];
+    final uploadService = MediaUploadService(
+      baseUrl: 'https://relay.example',
+      nsec: nostr.Keys.generate().nsec,
+      httpClient: http_testing.MockClient(
+        (request) async => http.Response(
+          jsonEncode({
+            'url': 'https://relay.example/media/test.png',
+            'sha256':
+                '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+            'size': 16,
+            'type': 'image/png',
+            'uploaded': 1,
+          }),
+          200,
+        ),
+      ),
+      pickGalleryVideo: () async => null,
+      pickGalleryImage: () async => XFile.fromData(_pngBytes, name: 'tiny.png'),
+    );
+    await tester.pumpWidget(
+      _buildComposeBar(
+        uploadService: uploadService,
+        onSend: (content, mentionPubkeys, {mediaTags = const []}) async =>
+            sent.add((content: content, media: mediaTags)),
+        overrides: [
+          voiceDictationFactoryProvider.overrideWithValue(
+            _FakeVoiceDictation.new,
+          ),
+          voiceTranscriberProvider.overrideWithValue(
+            (channelId, wav) async => heard.removeAt(0),
+          ),
+        ],
+      ),
+    );
+    final mic = find.byKey(const ValueKey('composer-mic')).hitTestable();
+    final send = find
+        .ancestor(
+          of: find.byIcon(BuzzIcons.arrowUp),
+          matching: find.byType(IconButton),
+        )
+        .hitTestable();
+    String text() =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+    void expectMicLeftOfSend() {
+      expect(mic, findsOneWidget);
+      expect(send, findsOneWidget);
+      expect(tester.getCenter(mic).dx, lessThan(tester.getCenter(send).dx));
+    }
+
+    // 1. Empty: only the mic, in Send's place.
+    expect(mic, findsOneWidget);
+    expect(send, findsNothing);
+
+    // 2. Text: Send plus the mic beside it.
+    await _expandComposer(tester);
+    await tester.enterText(find.byType(TextField), 'see this');
+    await tester.pumpAndSettle();
+    expectMicLeftOfSend();
+
+    // 5. Talking with text there adds to it instead of replacing it.
+    await tester.tap(mic);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Stop and turn into text'));
+    await tester.pumpAndSettle();
+    expect(text(), 'see this with context');
+    expectMicLeftOfSend();
+    await tester.tap(mic);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Stop and send'));
+    await tester.pumpAndSettle();
+    expect(sent.single.content, 'see this with context and more');
+    sent.clear();
+
+    // 3. A photo alone: Send plus the mic beside it.
+    await _openSystemPhotoPicker(tester);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Remove attachment'), findsOneWidget);
+    await _expandComposer(tester);
+    expect(text(), isEmpty);
+    expectMicLeftOfSend();
+
+    // 4. Talking with a photo attached keeps the photo and adds the words.
+    await tester.tap(mic);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Stop and turn into text'));
+    await tester.pumpAndSettle();
+    expect(text(), 'photo note');
+    expect(find.byTooltip('Remove attachment'), findsOneWidget);
+    expectMicLeftOfSend();
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(sent.single.content, startsWith('photo note'));
+    expect(sent.single.content, contains('https://relay.example/media/test.png'));
+    expect(sent.single.media, hasLength(1));
+
+    // Sent: back to just the mic.
+    expect(mic, findsOneWidget);
+    expect(send, findsNothing);
   });
 }
