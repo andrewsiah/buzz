@@ -1,4 +1,5 @@
 import 'package:buzz/features/activity/activity_page.dart';
+import 'package:buzz/features/channels/outbox/outbox_item.dart';
 import 'package:buzz/features/activity/compose_drafts_provider.dart';
 import 'package:buzz/shared/widgets/ios_navigation_bar.dart';
 import 'package:buzz/shared/widgets/adaptive_conversation_pane.dart';
@@ -22062,6 +22063,9 @@ class _RecordingOrdinarySender implements SendMessage {
     List<String>? mentionPubkeys,
     Channel? channel,
     List<List<String>> mediaTags = const [],
+    List<OutboxAttachment> attachments = const [],
+    String? outboxId,
+    bool durable = true,
   }) async {
     sent.add(content);
     channels.add(channel);

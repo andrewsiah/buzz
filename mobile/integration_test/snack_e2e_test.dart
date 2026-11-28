@@ -18,6 +18,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'outbox_ops.dart';
+
 // Override with --dart-define=SNACK_E2E_DIR=... to run beside another e2e.
 const _dir = String.fromEnvironment(
   'SNACK_E2E_DIR',
@@ -227,6 +229,8 @@ Future<Map<String, dynamic>> _run(
   List<String> errors,
 ) async {
   final timeout = (cmd['timeout'] as int?) ?? 20;
+  final outbox = await runOutboxOp(tester, cmd);
+  if (outbox != null) return outbox;
   switch (cmd['op']) {
     case 'ping':
       return {'ok': true};

@@ -44,6 +44,8 @@ class _ThreadMessage extends HookConsumerWidget {
     final messageSnapshotKey = useMemoized(GlobalKey.new, const []);
     final swipeContentKey = useMemoized(GlobalKey.new, const []);
     final mediaOffset = useMessageMediaOffset(message.content, message.tags);
+    // Still on its way out: see `outboxDeliveryProvider`.
+    final outbox = ref.watch(outboxDeliveryProvider(message.id));
     final pk = message.pubkey.toLowerCase();
     final ownMessage = currentPubkey?.toLowerCase() == pk;
     final choiceSender = SnackChoiceScope.maybeOf(context);
@@ -171,7 +173,9 @@ class _ThreadMessage extends HookConsumerWidget {
             clipBehavior: Clip.none,
             child: MessageLongPressInkWell(
               key: ValueKey('thread-message-row-${message.id}'),
-              onLongPressDetails: openMessageActions,
+              onLongPressDetails: outbox?.signed == false
+                  ? (_) {}
+                  : openMessageActions,
               borderRadius: BorderRadius.circular(Radii.md),
               highlightColor: context.colors.primary.withValues(alpha: 0.1),
               snapshotKey: messageSnapshotKey,
@@ -467,9 +471,21 @@ class _ThreadMessage extends HookConsumerWidget {
       allMessages: allMessages,
       channelId: channelId,
       currentPubkey: currentPubkey,
-      isMember: isMember,
+      isMember: isMember && outbox?.signed != false,
       isArchived: isArchived,
-      child: content,
+      child: outbox?.failed == true
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                content,
+                Padding(
+                  padding: const EdgeInsets.only(right: Grid.xxs),
+                  child: OutboxRetryFooter(eventId: message.id),
+                ),
+              ],
+            )
+          : content,
     );
   }
 }

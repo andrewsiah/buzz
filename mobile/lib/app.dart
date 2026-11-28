@@ -1,4 +1,5 @@
 import 'features/activity/activity_provider.dart';
+import 'features/channels/outbox/outbox_provider.dart';
 import 'features/channels/bestie_conversation.dart';
 import 'features/channels/default_agent_launcher.dart';
 import 'features/channels/quick_send_host.dart';
@@ -401,6 +402,8 @@ class App extends HookConsumerWidget {
       ref.listen(activityProvider, (_, _) {});
       // Preserve initial read seeding even while Solo is hidden.
       ref.listen(meUnreadChannelIdsProvider, (_, _) {});
+      // Sent messages still on their way out resume right after launch.
+      ref.listen(outboxProvider, (_, _) {});
     }
 
     // Start listening for buzz:// links immediately (even pre-auth) so a

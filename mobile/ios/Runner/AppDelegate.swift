@@ -33,6 +33,7 @@ import os.log
   private var communityKeyboardChannel: FlutterMethodChannel?
   private var communityKeyboardObserver: NSObjectProtocol?
   private var hapticsChannel: FlutterMethodChannel?
+  private var outboxBackgroundTask: OutboxBackgroundTask?
   private var appGroupChannel: FlutterMethodChannel?
   private var shareSuggestions: ShareSuggestions?
   private var qrScannerChannel: FlutterMethodChannel?
@@ -129,6 +130,7 @@ import os.log
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "BuzzIosNavigationBar") {
       registrar.register(IosNavigationBarFactory(messenger: messenger, parent: registrar.viewController), withId: "buzz/ios_navigation_bar")
     }
+    outboxBackgroundTask = OutboxBackgroundTask(messenger: messenger)
     mediaUploadChannel = FlutterMethodChannel(
       name: "buzz/media_upload",
       binaryMessenger: messenger
@@ -1204,5 +1206,43 @@ extension BuzzPushNavigationTarget {
     ]
     arguments["threadRootId"] = threadRootID
     return arguments
+  }
+}
+
+/// Keeps the app running for the few seconds iOS allows after it leaves the
+/// foreground while the outbox still has a message going out, so a message
+/// sent just before switching apps is delivered rather than paused. The Dart
+/// outbox picks up anything unfinished on the next resume or launch.
+final class OutboxBackgroundTask {
+  private let channel: FlutterMethodChannel
+  private var task: UIBackgroundTaskIdentifier = .invalid
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "snack/outbox_background", binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "begin":
+        self?.begin()
+        result(nil)
+      case "end":
+        self?.end()
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func begin() {
+    guard task == .invalid else { return }
+    task = UIApplication.shared.beginBackgroundTask(withName: "snack-outbox") { [weak self] in
+      self?.end()
+    }
+  }
+
+  private func end() {
+    guard task != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(task)
+    task = .invalid
   }
 }

@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'dart:ui' show FlutterView;
 
 import 'package:camera/camera.dart' as camera;
@@ -55,6 +56,8 @@ import 'channel.dart';
 import 'channel_management_provider.dart';
 import 'channels_provider.dart';
 import 'timeline_message.dart';
+import 'outbox/outbox_provider.dart';
+import 'outbox/outbox_store.dart';
 import '../../shared/emoji/emoji_picker.dart';
 import 'mentions/mention_candidates.dart';
 import 'mentions/mention_candidates_provider.dart';
@@ -96,4 +99,16 @@ typedef ComposeBarOnSend =
       String content,
       List<String> mentionPubkeys, {
       List<List<String>> mediaTags,
+    });
+
+/// Sends a message with files that are already copied into the outbox under
+/// [outboxId]. The callee returns once the message is saved and shown; the
+/// outbox uploads and publishes it in the background.
+typedef ComposeBarOnSendFiles =
+    Future<void> Function(
+      String content,
+      List<String> mentionPubkeys, {
+      List<List<String>> mediaTags,
+      required List<OutboxAttachment> attachments,
+      required String outboxId,
     });

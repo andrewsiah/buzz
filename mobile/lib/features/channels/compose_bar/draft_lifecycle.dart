@@ -13,6 +13,7 @@ Future<void> _sendTextOnlyDraft({
   required _OutgoingMentions outgoing,
   required ComposeBarOnSend onSend,
   required ScaffoldMessengerState? messenger,
+  VoidCallback? restoreAttachments,
 }) async {
   TextEditingValue? clearedDraftText;
   Map<String, MentionCandidate>? clearedDraftMentions;
@@ -30,6 +31,7 @@ Future<void> _sendTextOnlyDraft({
       ..clear()
       ..addAll(clearedDraftMentions);
     controller.value = clearedDraftText;
+    restoreAttachments?.call();
     focusNode.requestFocus();
   }
 
