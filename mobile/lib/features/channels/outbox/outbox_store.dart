@@ -44,13 +44,15 @@ class OutboxStore {
   }
 
   Future<List<OutboxItem>> loadAll() async {
+    final root = await _root();
     final dir = await _items();
     final items = <OutboxItem>[];
     await for (final entry in dir.list()) {
       if (entry is! File || !entry.path.endsWith('.json')) continue;
       try {
         final json = jsonDecode(await entry.readAsString());
-        items.add(OutboxItem.fromJson(json as Map<String, dynamic>));
+        final item = OutboxItem.fromJson(json as Map<String, dynamic>);
+        items.add(_rebased(item, root.path));
       } catch (_) {
         // A file we cannot read is kept for inspection, never deleted.
       }
@@ -88,5 +90,25 @@ class OutboxStore {
         // Best effort.
       }
     }
+  }
+
+  /// iOS moves the app's container (its path has a per-install id) across
+  /// updates and reinstalls, so a saved absolute path can go stale. Files
+  /// always live under `<root>/media/<id>/`; point them at today's root.
+  static OutboxItem _rebased(OutboxItem item, String root) {
+    const marker = '/snack-outbox/';
+    var changed = false;
+    final attachments = [
+      for (final a in item.attachments)
+        () {
+          final at = a.path.lastIndexOf(marker);
+          if (at < 0) return a;
+          final path = '$root/${a.path.substring(at + marker.length)}';
+          if (path == a.path) return a;
+          changed = true;
+          return a.withPath(path);
+        }(),
+    ];
+    return changed ? item.copyWith(attachments: attachments) : item;
   }
 }

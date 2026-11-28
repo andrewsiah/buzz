@@ -41,6 +41,19 @@ class OutboxAttachment {
 
   bool get isUploaded => imeta != null && markdown != null;
 
+  OutboxAttachment withPath(String value) => OutboxAttachment(
+    path: value,
+    kind: kind,
+    filename: filename,
+    durationMs: durationMs,
+    waveform: waveform,
+    width: width,
+    height: height,
+    uploadedUrl: uploadedUrl,
+    imeta: imeta,
+    markdown: markdown,
+  );
+
   OutboxAttachment uploaded({
     required String url,
     required List<String> imeta,
