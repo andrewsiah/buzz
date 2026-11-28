@@ -68,6 +68,10 @@ class _MessageRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final mentioned = {
+      for (final pubkey in mentionedPubkeysFromTags(message.tags))
+        pubkey.toLowerCase(),
+    };
     final replies = message.replyCount == 1
         ? '1 reply'
         : '${message.replyCount} replies';
@@ -120,11 +124,14 @@ class _MessageRow extends StatelessWidget {
                   MessageContent(
                     content: message.content,
                     tags: message.tags,
+                    // Text binds by plain profile names, as on the channel
+                    // page; the contextual label is presentation only.
                     mentionNames: {
-                      for (final pubkey in mentionedPubkeysFromTags(
-                        message.tags,
-                      ))
-                        pubkey: labelFor(pubkey),
+                      for (final pubkey in mentioned)
+                        pubkey: ?profiles[pubkey]?.displayName,
+                    },
+                    mentionLabels: {
+                      for (final pubkey in mentioned) pubkey: labelFor(pubkey),
                     },
                     choiceKey: message.id,
                     baseStyle: messageBodyTextStyle.copyWith(

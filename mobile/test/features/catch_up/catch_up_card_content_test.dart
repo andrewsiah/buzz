@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'package:buzz/features/catch_up/catch_up_card.dart';
 import 'package:buzz/features/catch_up/catch_up_messages.dart';
 import 'package:buzz/features/channels/message_content.dart';
+import 'package:buzz/features/channels/message_mention_pill.dart';
+import 'package:buzz/shared/profile/user_profile.dart';
 import 'package:buzz/shared/relay/relay.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +24,7 @@ Future<List<Uri>> _pump(
   WidgetTester tester,
   String content, {
   List<List<String>> tags = const [],
+  Map<String, UserProfile> profiles = const {},
 }) async {
   final fetched = <Uri>[];
   await tester.pumpWidget(
@@ -37,6 +40,7 @@ Future<List<Uri>> _pump(
               tags: tags,
             ),
           ],
+          profiles: profiles,
         ),
         mediaGetAuthServiceProvider.overrideWithValue(
           MediaGetAuthService(
@@ -131,6 +135,24 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('shows a mention as a chip, as the channel does', (tester) async {
+    // Bound by the profile name the text was typed with, not the card's
+    // contextual author label ('Ada' here).
+    final kiss = 'c' * 64;
+    await _pump(
+      tester,
+      '@Kiss please check this',
+      tags: [
+        ['p', kiss],
+      ],
+      profiles: {kiss: UserProfile(pubkey: kiss, displayName: 'Kiss')},
+    );
+    expect(find.byType(MessageMentionPill), findsOneWidget);
+    expect(_rich('@Kiss'), findsNothing);
+    expect(_rich('please check this'), findsWidgets);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('shows several images as previews, not links', (tester) async {
     final urls = [
