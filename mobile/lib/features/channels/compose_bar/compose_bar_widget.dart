@@ -88,6 +88,15 @@ class ComposeBar extends HookConsumerWidget {
     final showFormatting = useState(false);
     final attachments = useState<List<_PendingAttachment>>([]);
     _useOwnedAttachmentCleanup(attachments);
+    final eagerUploads = useMemoized(_EagerAttachmentUploads.new);
+    useEffect(() => eagerUploads.dispose, [eagerUploads]);
+    useEffect(() {
+      eagerUploads.sync(
+        ref.read(mediaUploadServiceProvider),
+        attachments.value,
+      );
+      return null;
+    }, [attachments.value]);
     final uploadError = useState<String?>(null);
     final uploadingCount = useState(0);
     final uploadProgress = useState(0.0);
@@ -709,6 +718,12 @@ class ComposeBar extends HookConsumerWidget {
         final draftMentions = Map<String, MentionCandidate>.of(
           mentionMap.value,
         );
+        final uploadService = ref.read(mediaUploadServiceProvider);
+        // Claimed before clearComposer, which would cancel eager uploads.
+        final uploads = [
+          for (final attachment in queuedAttachments)
+            eagerUploads.take(uploadService, attachment),
+        ];
         clearComposer();
         final clearedDraftRevision = draftRevision.value;
         uploadingCount.value += 1;
@@ -716,32 +731,23 @@ class ComposeBar extends HookConsumerWidget {
         isSending.value = false;
         final queueGeneration = uploadGeneration.value;
         final cancellation = UploadCancellationToken();
-        final uploadService = ref.read(mediaUploadServiceProvider);
         activeUploadCancellation.value = cancellation;
         final delivery = sendWithOrigin;
         unawaited(() async {
           var retainedForRetry = false;
           try {
-            final uploaded = <BlobDescriptor>[];
-            for (var index = 0; index < queuedAttachments.length; index++) {
-              final attachment = queuedAttachments[index];
-              final descriptor = await _uploadPendingAttachment(
-                uploadService,
-                attachment,
-                onProgress: (progress) {
-                  if (context.mounted) {
-                    uploadProgress.value =
-                        (index + progress) / queuedAttachments.length;
-                  }
-                },
-                cancellationToken: cancellation,
-              );
-              if (queueGeneration != uploadGeneration.value) return;
-              uploaded.add(descriptor);
-              if (context.mounted) {
-                uploadProgress.value = (index + 1) / queuedAttachments.length;
-              }
-            }
+            final uploaded = await _uploadAttachmentsTogether(
+              uploads,
+              cancellation: cancellation,
+              onProgress: (progress) {
+                if (context.mounted &&
+                    queueGeneration == uploadGeneration.value) {
+                  uploadProgress.value = progress;
+                }
+              },
+            );
+            if (queueGeneration != uploadGeneration.value) return;
+            if (context.mounted) uploadProgress.value = 1;
             final payload = _ComposeDraftPayload.fromDraft(
               text: text,
               attachments: uploaded,

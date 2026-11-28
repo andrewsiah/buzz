@@ -9,14 +9,14 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../shared/profile/user_cache_provider.dart';
 import '../../shared/profile/user_profile.dart';
-import '../../shared/snack_blocks/snack_block.dart';
-import '../../shared/snack_blocks/snack_block_specs.dart';
+import '../../shared/mentions/mention_tags.dart';
 import '../../shared/theme/buzz_icons.dart';
 import '../../shared/theme/theme.dart';
 import '../channels/channel.dart';
 import '../channels/channel_identity_names_provider.dart';
 import '../channels/channel_mutes/channel_mutes_provider.dart';
 import '../channels/date_formatters.dart';
+import '../channels/message_content.dart';
 import '../channels/small_avatar.dart';
 import '../channels/thread_replies_provider.dart';
 import 'catch_up_messages.dart';

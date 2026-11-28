@@ -1,5 +1,6 @@
 import AVFoundation
 import Flutter
+import ImageIO
 import UIKit
 import UserNotifications
 import XCTest
@@ -1845,6 +1846,99 @@ class RunnerTests: XCTestCase {
     withTrailingPayload.append(Data("hidden location".utf8))
     let scrubbedTrailingPayload = try MediaSanitizer.scrubJpeg(withTrailingPayload)
     XCTAssertEqual(scrubbedTrailingPayload, sanitized)
+  }
+
+  /// A camera-sized JPEG (quality 1.0, like the old upload path) whose
+  /// content doesn't compress to nothing.
+  private func cameraLikeJpeg(width: Int, height: Int, orientation: Int = 1) throws -> Data {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
+      .image { context in
+        var generator = SystemRandomNumberGenerator()
+        for _ in 0..<4000 {
+          UIColor(
+            red: .random(in: 0...1, using: &generator),
+            green: .random(in: 0...1, using: &generator),
+            blue: .random(in: 0...1, using: &generator),
+            alpha: 1
+          ).setFill()
+          context.fill(
+            CGRect(
+              x: .random(in: 0...Double(width), using: &generator),
+              y: .random(in: 0...Double(height), using: &generator),
+              width: .random(in: 4...120, using: &generator),
+              height: .random(in: 4...120, using: &generator)
+            )
+          )
+        }
+        // The top-left corner is red so orientation can be checked.
+        UIColor.red.setFill()
+        context.fill(CGRect(x: 0, y: 0, width: width / 8, height: height / 8))
+      }
+    let output = NSMutableData()
+    let destination = try XCTUnwrap(
+      CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil)
+    )
+    CGImageDestinationAddImage(
+      destination,
+      try XCTUnwrap(image.cgImage),
+      [
+        kCGImageDestinationLossyCompressionQuality: 1.0,
+        kCGImagePropertyOrientation: orientation,
+      ] as CFDictionary
+    )
+    XCTAssertTrue(CGImageDestinationFinalize(destination))
+    return output as Data
+  }
+
+  func testEncodePhotoJpegResizesCameraPhotosForUpload() throws {
+    let original = try cameraLikeJpeg(width: 4032, height: 3024)
+    let image = try XCTUnwrap(UIImage(data: original))
+
+    var started = Date()
+    let oldPath = try XCTUnwrap(MediaSanitizer.encodeJpeg(image))
+    let oldSeconds = Date().timeIntervalSince(started)
+    started = Date()
+    let resized = try XCTUnwrap(MediaSanitizer.encodePhotoJpeg(original))
+    let newSeconds = Date().timeIntervalSince(started)
+    print(
+      "PHOTO_UPLOAD_BENCH original=\(original.count)B old=\(oldPath.count)B/\(oldSeconds)s "
+        + "new=\(resized.count)B/\(newSeconds)s"
+    )
+
+    let decoded = try XCTUnwrap(UIImage(data: resized))
+    XCTAssertEqual(decoded.size, CGSize(width: 2048, height: 1536))
+    XCTAssertLessThan(resized.count, oldPath.count / 3)
+    try assertMatchesRelayImageMetadataPolicy(resized, mimeType: "image/jpeg")
+  }
+
+  func testEncodePhotoJpegKeepsSmallPhotosAndAppliesOrientation() throws {
+    // EXIF orientation 6: stored landscape, shown portrait.
+    let original = try cameraLikeJpeg(width: 400, height: 300, orientation: 6)
+
+    let encoded = try XCTUnwrap(MediaSanitizer.encodePhotoJpeg(original))
+
+    let decoded = try XCTUnwrap(UIImage(data: encoded))
+    XCTAssertEqual(decoded.imageOrientation, .up)
+    XCTAssertEqual(decoded.size, CGSize(width: 300, height: 400))
+    // Rotated 90 degrees clockwise: the red corner is now top-right.
+    let cgImage = try XCTUnwrap(decoded.cgImage)
+    let pixel = try XCTUnwrap(
+      cgImage.cropping(to: CGRect(x: 290, y: 5, width: 1, height: 1))
+    )
+    var rgba = [UInt8](repeating: 0, count: 4)
+    let context = try XCTUnwrap(
+      CGContext(
+        data: &rgba, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      )
+    )
+    context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    XCTAssertGreaterThan(rgba[0], 200)
+    XCTAssertLessThan(rgba[1], 60)
+    try assertMatchesRelayImageMetadataPolicy(encoded, mimeType: "image/jpeg")
   }
 
   func testSanitizeJpegSupportsDataSlices() throws {

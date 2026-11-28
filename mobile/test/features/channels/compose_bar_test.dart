@@ -5060,7 +5060,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(galleryPickerCalled, isFalse);
-      expect(uploadedBytes, isNull);
+      // The pasted image starts uploading right away; nothing is posted
+      // until Send.
+      expect(uploadedBytes, _pngBytes);
+      expect(sentContent, isNull);
       expect(find.byTooltip('Remove attachment'), findsOneWidget);
       expect(
         find.byWidgetPredicate(
