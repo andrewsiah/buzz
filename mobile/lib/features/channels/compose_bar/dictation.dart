@@ -1,7 +1,7 @@
 part of '../compose_bar.dart';
 
 // The composer's mic, as on Snack web: an empty composer shows a mic where
-// Send goes. Tapping it listens (X cancels, Stop types the words into the
+// Send goes; with text or an attachment the mic sits just left of Send. Tapping it listens (X cancels, Stop types the words into the
 // box, Send stops and sends them); Snack Cloud turns the speech into text.
 
 enum _DictationStage { idle, starting, listening, transcribing }
@@ -252,20 +252,36 @@ class _DictationStrip extends HookWidget {
 }
 
 /// Where Send goes while the composer is empty: talk instead of typing.
+/// With [besideSend] it sits just left of Send as a plain icon, and what is
+/// said is added to the text and attachments already there.
 class _DictationMicButton extends StatelessWidget {
-  const _DictationMicButton({required this.onTap});
+  const _DictationMicButton({required this.onTap, this.besideSend = false});
 
   final VoidCallback onTap;
+  final bool besideSend;
 
   @override
-  Widget build(BuildContext context) => SizedBox.square(
-    dimension: 36,
-    child: IconButton.filledTonal(
-      key: const ValueKey('composer-mic'),
-      tooltip: 'Voice typing',
-      padding: EdgeInsets.zero,
-      icon: const Icon(BuzzIcons.mic, size: 18),
-      onPressed: () => _runComposerAction(onTap),
-    ),
-  );
+  Widget build(BuildContext context) {
+    const icon = Icon(BuzzIcons.mic, size: 18);
+    void tap() => _runComposerAction(onTap);
+    return SizedBox.square(
+      dimension: 36,
+      child: besideSend
+          ? IconButton(
+              key: const ValueKey('composer-mic'),
+              tooltip: 'Voice typing',
+              padding: EdgeInsets.zero,
+              color: context.colors.onSurfaceVariant,
+              icon: icon,
+              onPressed: tap,
+            )
+          : IconButton.filledTonal(
+              key: const ValueKey('composer-mic'),
+              tooltip: 'Voice typing',
+              padding: EdgeInsets.zero,
+              icon: icon,
+              onPressed: tap,
+            ),
+    );
+  }
 }
