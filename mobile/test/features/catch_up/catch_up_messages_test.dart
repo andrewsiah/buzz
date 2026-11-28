@@ -9,6 +9,7 @@ NostrEvent _event(
   String pubkey = 'agent',
   String content = '',
   String? target,
+  List<List<String>> extra = const [],
 }) => NostrEvent(
   id: id,
   pubkey: pubkey,
@@ -18,6 +19,7 @@ NostrEvent _event(
     ['h', 'channel'],
     ['e', 'root', '', 'root'],
     if (target != null) ['e', target],
+    ...extra,
   ],
   content: content,
   sig: '',
@@ -37,6 +39,9 @@ void main() {
         4,
         content: "Couldn't finish 63 steps",
         target: 'card',
+        extra: [
+          ['imeta', 'url https://example.org/log.png', 'm image/png'],
+        ],
       ),
       _event(
         'edit-1',
@@ -63,5 +68,9 @@ void main() {
       ('reply', 'Still waiting'),
       ('post', 'forum reply'),
     ]);
+    // Attachments come from the shown version, as on the channel page.
+    bool hasImeta(CatchUpMessage row) =>
+        row.tags.any((tag) => tag.isNotEmpty && tag.first == 'imeta');
+    expect(rows.map(hasImeta), [true, false, false]);
   });
 }
