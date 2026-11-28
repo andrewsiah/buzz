@@ -1063,15 +1063,43 @@ Future<({int width, int height})?> _imageSize(String path) async {
 /// The send step for a draft with files: copy them into the outbox, hand the
 /// message to [sendFiles] (which saves and shows it), then drop the draft's
 /// own temporary copies.
+///
+/// Photos already uploading since they were picked hand their upload to the
+/// outbox as a head start, so nothing is uploaded twice. Claimed here, before
+/// the composer clears (which would cancel them).
 ComposeBarOnSend _outboxFileSender(
-  OutboxStore store,
+  WidgetRef ref,
+  _EagerAttachmentUploads eager,
   List<_PendingAttachment> attachments,
   Rect? origin,
   ComposeBarOnSendFiles sendFiles,
 ) {
   final outboxId = newOutboxId();
+  final store = ref.read(outboxStoreProvider);
+  final outbox = ref.read(outboxProvider.notifier);
+  final service = ref.read(mediaUploadServiceProvider);
+  final headStarts = [
+    for (final attachment in attachments)
+      attachment.kind == _PendingAttachmentKind.image
+          ? eager.take(service, attachment).future
+          : null,
+  ];
   return (content, mentions, {mediaTags = const []}) async {
     final files = await _copyAttachmentsToOutbox(store, outboxId, attachments);
+    for (final (index, upload) in headStarts.indexed) {
+      if (upload == null) continue;
+      outbox.giveHeadStart(
+        outboxId,
+        index,
+        upload.then(
+          (d) => (
+            url: d.url,
+            imeta: d.toImetaTag(),
+            markdown: d.toMarkdownImage(),
+          ),
+        ),
+      );
+    }
     await ComposerSendOrigin.run(
       origin,
       () => sendFiles(
@@ -1084,4 +1112,18 @@ ComposeBarOnSend _outboxFileSender(
     );
     await _deleteOwnedAttachments(attachments);
   };
+}
+
+/// Starts uploading photos as they are picked (see [_EagerAttachmentUploads]).
+_EagerAttachmentUploads _useEagerAttachmentUploads(
+  WidgetRef ref,
+  ValueNotifier<List<_PendingAttachment>> attachments,
+) {
+  final eagerUploads = useMemoized(_EagerAttachmentUploads.new);
+  useEffect(() => eagerUploads.dispose, [eagerUploads]);
+  useEffect(() {
+    eagerUploads.sync(ref.read(mediaUploadServiceProvider), attachments.value);
+    return null;
+  }, [attachments.value]);
+  return eagerUploads;
 }

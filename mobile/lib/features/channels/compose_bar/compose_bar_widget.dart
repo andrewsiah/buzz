@@ -92,15 +92,7 @@ class ComposeBar extends HookConsumerWidget {
     final showFormatting = useState(false);
     final attachments = useState<List<_PendingAttachment>>([]);
     _useOwnedAttachmentCleanup(attachments);
-    final eagerUploads = useMemoized(_EagerAttachmentUploads.new);
-    useEffect(() => eagerUploads.dispose, [eagerUploads]);
-    useEffect(() {
-      eagerUploads.sync(
-        ref.read(mediaUploadServiceProvider),
-        attachments.value,
-      );
-      return null;
-    }, [attachments.value]);
+    final eagerUploads = _useEagerAttachmentUploads(ref, attachments);
     final uploadError = useState<String?>(null);
     final uploadingCount = useState(0);
     final uploadProgress = useState(0.0);
@@ -714,7 +706,8 @@ class ComposeBar extends HookConsumerWidget {
             outgoing: outgoing,
             onSend: viaOutbox
                 ? _outboxFileSender(
-                    ref.read(outboxStoreProvider),
+                    ref,
+                    eagerUploads,
                     queuedAttachments,
                     submittedOrigin,
                     onSendFiles!,

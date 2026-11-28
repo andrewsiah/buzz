@@ -43,11 +43,12 @@ final outboxBackgroundTaskProvider = Provider<OutboxBackgroundTask>(
   (ref) => OutboxBackgroundTask(),
 );
 
+/// A finished upload: its URL plus the event's `imeta` tag and link.
+typedef OutboxUpload = ({String url, List<String> imeta, String markdown});
+
 /// Uploads the files of an outbox message. Overridable in tests.
 typedef OutboxUploader =
-    Future<({String url, List<String> imeta, String markdown})> Function(
-      OutboxAttachment attachment,
-    );
+    Future<OutboxUpload> Function(OutboxAttachment attachment);
 
 final outboxUploaderProvider = Provider<OutboxUploader>((ref) {
   return (attachment) async {
@@ -214,6 +215,7 @@ class OutboxNotifier extends Notifier<Map<String, OutboxItem>> {
     final item = state[itemId];
     if (item == null) return null;
     state = {...state}..remove(itemId);
+    _headStarts.removeWhere((key, _) => key.startsWith('$itemId/'));
     final waker = _wakers[itemId];
     if (waker != null && !waker.isCompleted) waker.complete();
     await _store.delete(itemId);
@@ -222,6 +224,15 @@ class OutboxNotifier extends Notifier<Map<String, OutboxItem>> {
     } catch (_) {}
     _shown.remove(item.displayedEventId);
     return item;
+  }
+
+  /// Uploads already under way when Send was tapped (started at pick), by
+  /// `itemId/index`. Used once; if one fails the outbox uploads it itself.
+  final Map<String, Future<OutboxUpload>> _headStarts = {};
+
+  void giveHeadStart(String itemId, int index, Future<OutboxUpload> upload) {
+    upload.ignore();
+    _headStarts['$itemId/$index'] = upload;
   }
 
   /// Wakes everything waiting: after a reconnect, a resume or a relaunch.
@@ -418,7 +429,14 @@ class OutboxNotifier extends Notifier<Map<String, OutboxItem>> {
     for (var i = 0; i < current.attachments.length; i++) {
       final attachment = current.attachments[i];
       if (attachment.isUploaded) continue;
-      final result = await upload(attachment);
+      final head = _headStarts.remove('${item.id}/$i');
+      OutboxUpload result;
+      try {
+        result = await (head ?? upload(attachment));
+      } catch (error) {
+        if (head == null) rethrow;
+        result = await upload(attachment);
+      }
       LocalMediaAliases.register(result.url, attachment.path);
       final attachments = [...current.attachments];
       attachments[i] = attachment.uploaded(
