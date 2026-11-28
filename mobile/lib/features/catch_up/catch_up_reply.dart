@@ -15,7 +15,9 @@ import '../../shared/theme/buzz_icons.dart';
 import '../../shared/theme/theme.dart';
 import '../../shared/widgets/feedback_snackbar.dart';
 import '../channels/channel.dart';
+import '../../shared/relay/relay.dart';
 import '../channels/send_message_provider.dart';
+import 'catch_up_solo.dart';
 
 /// Sends [content] to [channelId], inside the thread [rootId] when given,
 /// @mentioning [mentionPubkeys] when given (else whoever the text names).
@@ -28,23 +30,33 @@ typedef CatchUpReplySender =
       List<String>? mentionPubkeys,
     });
 
-/// Sends with the same path as the conversation and thread composers.
+/// Sends with the same path as the conversation and thread composers: in the
+/// viewer's own Solo chat, outside a thread, that is the Solo composer's.
 final catchUpReplySenderProvider = Provider<CatchUpReplySender>((ref) {
   final send = ref.watch(sendMessageProvider);
+  final sendSolo = ref.watch(meSendMessageProvider);
   return ({
     required String channelId,
     required Channel channel,
     String? rootId,
     required String content,
     List<String>? mentionPubkeys,
-  }) => send.call(
-    channelId: channelId,
-    content: content,
-    mentionPubkeys: mentionPubkeys,
-    channel: channel,
-    parentEventId: rootId,
-    rootEventId: rootId,
-  );
+  }) =>
+      (rootId == null &&
+                  channel.isPersonalChat(
+                    ref.read(myPubkeyProvider),
+                    ref.read(catchUpLegacySoloChatsProvider),
+                  )
+              ? sendSolo
+              : send)
+          .call(
+            channelId: channelId,
+            content: content,
+            mentionPubkeys: mentionPubkeys,
+            channel: channel,
+            parentEventId: rootId,
+            rootEventId: rootId,
+          );
 });
 
 enum _Mode { idle, recording, transcribing, sending }
@@ -60,9 +72,14 @@ class CatchUpReplyBar extends HookConsumerWidget {
     required this.rootId,
     required this.hintText,
     required this.onSent,
+    this.recipients,
   });
 
   final Channel channel;
+
+  /// Who a reply @mentions, looked up as it sends (a Solo chat's agent);
+  /// null leaves it to whoever the text names.
+  final Future<List<String>?> Function()? recipients;
 
   /// The thread the reply goes in; null posts in the conversation.
   final String? rootId;
@@ -125,6 +142,7 @@ class CatchUpReplyBar extends HookConsumerWidget {
           channel: channel,
           rootId: rootId,
           content: content,
+          mentionPubkeys: await recipients?.call(),
         );
       } catch (error) {
         setMode(_Mode.idle);
