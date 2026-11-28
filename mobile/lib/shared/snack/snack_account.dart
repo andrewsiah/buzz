@@ -377,7 +377,9 @@ class SnackAccount {
     Map<String, String>? credential;
     try {
       credential = await _apple(hashed);
-    } on PlatformException {
+    } on Exception {
+      // PlatformException, or MissingPluginException on a build without the
+      // native bridge: both mean the sheet couldn't open.
       throw const SnackAccountException(
         'Couldn’t open Sign in with Apple. Try email instead.',
       );
