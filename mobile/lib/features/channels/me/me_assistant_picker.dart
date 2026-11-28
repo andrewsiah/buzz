@@ -10,6 +10,20 @@ Future<List<String>> meRecipients(
   String channelId,
   String? selected,
   List<String> explicit,
+) => meRecipientsIn(
+  ProviderScope.containerOf(ref.context, listen: false),
+  channelId,
+  selected,
+  explicit,
+);
+
+/// [meRecipients] against a container, for a send that can outlive the
+/// widget that started it.
+Future<List<String>> meRecipientsIn(
+  ProviderContainer ref,
+  String channelId,
+  String? selected,
+  List<String> explicit,
 ) async {
   final sync = ref.read(meSyncProvider);
   final recipients = explicit.isNotEmpty ? explicit : [?selected];

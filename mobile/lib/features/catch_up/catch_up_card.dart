@@ -24,6 +24,7 @@ import '../channels/thread_replies_provider.dart';
 import 'catch_up_messages.dart';
 import 'catch_up_queue.dart';
 import 'catch_up_reply.dart';
+import 'catch_up_solo.dart';
 import 'catch_up_sources.dart';
 import 'catch_up_state.dart';
 
@@ -128,8 +129,8 @@ class CatchUpCard extends HookConsumerWidget {
   final ValueChanged<CatchUpAction> onDecide;
 
   /// A reply sent from the card's reply box landed: the card is handled.
-  /// Without it, or for a Solo chat (whose agent the conversation picks),
-  /// the card has no reply box.
+  /// Without it the card has no reply box. Every other card has one,
+  /// Solo chats included (their replies go to the chat's agent).
   final VoidCallback? onReplied;
 
   @override
@@ -268,10 +269,24 @@ class CatchUpCard extends HookConsumerWidget {
       );
     }
 
-    final replyChannel = channel;
+    // The channel list can lag behind Catch-up's own evidence; either one
+    // is enough to reply.
+    final replyChannel = channel ?? evidence?.channel;
     final replied = onReplied;
-    final Widget? replyBar =
-        replyChannel == null || replied == null || replyChannel.isSolo
+    // In the viewer's own Solo chat a top-level reply goes to its agent, as
+    // the chat's composer does; thread replies go to the thread as usual.
+    // Looked up against the app's container: a spoken reply can still be
+    // sending after its card has left the stack.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final soloRecipients =
+        thread == null &&
+            (replyChannel?.isPersonalChat(viewer, const []) ?? false)
+        ? () => container.read(catchUpSoloRecipientsProvider)(
+            container,
+            channelId,
+          )
+        : null;
+    final Widget? replyBar = replyChannel == null || replied == null
         ? null
         : CatchUpReplyBar(
             channel: replyChannel,
@@ -282,6 +297,7 @@ class CatchUpCard extends HookConsumerWidget {
                 ? 'Message $title'
                 : 'Message #${replyChannel.name}',
             onSent: replied,
+            recipients: soloRecipients,
           );
 
     // A choice card's buttons answer like the reply box: in this card's

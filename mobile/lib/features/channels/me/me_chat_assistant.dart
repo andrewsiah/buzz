@@ -51,6 +51,10 @@ String? resolveMeAssistant({
   return null;
 }
 
+/// Where the chat header remembers the agent picked for [channelId].
+String meAssistantKey(MeSync sync, String channelId) =>
+    'me-assistant:${sync.community}:${sync.pubkey}:$channelId';
+
 /// Header avatar and persistent mobile selection for a personal chat.
 ({
   String? selected,
@@ -69,9 +73,7 @@ useMeChatAssistant(
   required List<NostrEvent> messages,
 }) {
   final sync = enabled ? ref.watch(meSyncProvider) : null;
-  final key = sync == null
-      ? ''
-      : 'me-assistant:${sync.community}:${sync.pubkey}:$channelId';
+  final key = sync == null ? '' : meAssistantKey(sync, channelId);
   final prefs = sync?.prefs;
   final selection = useState((key, initial ?? prefs?.getString(key)));
   final busy = useState(false);
