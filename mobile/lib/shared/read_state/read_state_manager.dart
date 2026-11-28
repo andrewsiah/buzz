@@ -865,8 +865,17 @@ class ReadStateManager {
       // An existing journal, even empty, means this is not a first landing.
       _initialSeedComplete = true;
       _clientId = journal['clientId'] as String;
-      _effectiveState.addAll(contexts(journal['observed']));
       _localContexts.addAll(contexts(journal['local']));
+      // SNACK: journals saved before `snackSynced` hold local-only marks this
+      // app never published: first-landing and Solo seeds, and `msg:` reads.
+      // They hid unread here that every other device still showed. Start
+      // once from this device's own published marks; the snapshot read at
+      // initialize brings back everything synced, from every device.
+      if (journal['snackSynced'] == 1) {
+        _effectiveState.addAll(contexts(journal['observed']));
+      } else {
+        _effectiveState.addAll(_localContexts);
+      }
       _carriedOverrides.addAll(contexts(journal['overrides']));
       _slots
         ..clear()
@@ -929,6 +938,7 @@ class ReadStateManager {
       }
       final encoded = jsonEncode({
         'v': 1,
+        'snackSynced': 1,
         'clientId': _clientId,
         'observed': observed,
         'local': _localContexts,

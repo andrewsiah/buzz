@@ -235,75 +235,50 @@ void main() {
     );
   }
 
-  for (final duringSeed in [false, true]) {
-    test(
-      'fresh Solo history is gated; new reply during seeding=$duringSeed badges',
-      () async {
-        SharedPreferences.setMockInitialValues({});
-        final prefs = await SharedPreferences.getInstance();
-        final channels = _Channels();
-        final reads = _Reads(empty: true);
-        final container = ProviderContainer(
-          overrides: [
-            savedPrefsProvider.overrideWithValue(prefs),
-            channelsProvider.overrideWith(() => channels),
-            readStateProvider.overrideWith(() => reads),
-            meGroupsProvider.overrideWith(
-              (ref) => Stream.value(const MeGroups(channels: ['ordinary'])),
-            ),
-          ],
-        );
-        addTearDown(container.dispose);
-        container.listen(channelsProvider, (_, _) {});
-        container.listen(meGroupsProvider, (_, _) {});
-        await container.read(channelsProvider.future);
-        await container.read(meGroupsProvider.future);
-        final observed = <Set<String>>[];
-        container.listen(
-          meUnreadChannelIdsProvider,
-          (_, next) => observed.add(next),
-          fireImmediately: true,
-        );
-        expect(container.read(meUnreadChannelIdsProvider), isEmpty);
-        if (duringSeed) {
-          channels.reply();
-          expect(container.read(meUnreadChannelIdsProvider), isEmpty);
-        }
-        await container.pump();
-        expect(
-          container.read(readStateProvider).effectiveTimestamp('solo'),
-          20,
-        );
-        if (!duringSeed) {
-          expect(observed.every((ids) => ids.isEmpty), isTrue);
-          channels.reply();
-        }
-        await container.pump();
-        expect(container.read(meUnreadChannelIdsProvider), {
-          'solo',
-          'ordinary',
-        });
-        expect(
-          container.read(readStateProvider).effectiveTimestamp('solo'),
-          20,
-        );
-        reads.resetIdentity();
-        expect(container.read(meUnreadChannelIdsProvider), isEmpty);
-        await container.pump();
-        expect(
-          container.read(readStateProvider).effectiveTimestamp('solo'),
-          21,
-        );
-        expect(container.read(meUnreadChannelIdsProvider), isEmpty);
-        channels.reply();
-        await container.pump();
-        expect(container.read(meUnreadChannelIdsProvider), {
-          'solo',
-          'ordinary',
-        });
-      },
+  // SNACK: no local seed. A seed read a Solo chat on this device only (seeds
+  // never publish), so a chat an agent opened with a message stayed unread
+  // on the web and in its Catch-up but read here.
+  test('fresh Solo history stays unread, as on every other device', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final channels = _Channels();
+    final reads = _Reads(empty: true);
+    final container = ProviderContainer(
+      overrides: [
+        savedPrefsProvider.overrideWithValue(prefs),
+        channelsProvider.overrideWith(() => channels),
+        readStateProvider.overrideWith(() => reads),
+        meGroupsProvider.overrideWith(
+          (ref) => Stream.value(const MeGroups(channels: ['ordinary'])),
+        ),
+      ],
     );
-  }
+    addTearDown(container.dispose);
+    container.listen(channelsProvider, (_, _) {});
+    container.listen(meGroupsProvider, (_, _) {});
+    await container.read(channelsProvider.future);
+    await container.read(meGroupsProvider.future);
+    container.listen(meUnreadChannelIdsProvider, (_, _) {});
+    await container.pump();
+    expect(
+      container.read(readStateProvider).effectiveTimestamp('solo'),
+      isNull,
+    );
+    expect(container.read(meUnreadChannelIdsProvider), {'solo', 'ordinary'});
+    // Read on another device: the synced mark clears it here too.
+    reads.read('solo', channels.timestamp);
+    await container.pump();
+    expect(container.read(meUnreadChannelIdsProvider), {'ordinary'});
+    channels.reply();
+    await container.pump();
+    expect(container.read(meUnreadChannelIdsProvider), {'solo', 'ordinary'});
+    reads.resetIdentity();
+    await container.pump();
+    expect(
+      container.read(readStateProvider).effectiveTimestamp('solo'),
+      isNull,
+    );
+  });
   for (final loading in [false, true]) {
     testWidgets(
       'Solo retains row unread without section or tab dots after loading=$loading',
@@ -373,9 +348,10 @@ void main() {
           );
           reads.finishLoading();
           await tester.pumpAndSettle();
+          // No local seed: unread comes from the synced read state alone.
           expect(
             container.read(readStateProvider).effectiveTimestamp('solo'),
-            20,
+            isNull,
           );
         }
         expect(container.read(meUnreadChannelIdsProvider), {'solo'});
@@ -442,20 +418,16 @@ void main() {
     container.listen(meUnreadChannelIdsProvider, (_, _) {});
     await container.read(channelsProvider.future);
     expect(container.read(meGroupsProvider).hasValue, isFalse);
-    expect(container.read(meUnreadChannelIdsProvider), isEmpty);
     await container.pump();
-    expect(container.read(readStateProvider).effectiveTimestamp('solo'), 20);
-    channels.reply();
-    await container.pump();
+    expect(
+      container.read(readStateProvider).effectiveTimestamp('solo'),
+      isNull,
+    );
     expect(container.read(meUnreadChannelIdsProvider), {'solo'});
 
-    // Legacy ids join once the record arrives, seeded at their history.
+    // Legacy ids join once the record arrives, with their unread history.
     record.add(const MeGroups(channels: ['ordinary']));
     await container.read(meGroupsProvider.future);
-    expect(container.read(meUnreadChannelIdsProvider), {'solo'});
-    await container.pump();
-    expect(container.read(meUnreadChannelIdsProvider), {'solo'});
-    channels.reply();
     await container.pump();
     expect(container.read(meUnreadChannelIdsProvider), {'solo', 'ordinary'});
   });

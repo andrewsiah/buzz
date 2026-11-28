@@ -70,6 +70,14 @@ class _Pending {
   final writes = <void Function()>[];
 }
 
+/// Saves [channelId]'s synced channel mark after the reader read messages in
+/// the conversation itself (see [MobileCatchUpReader.syncChannelRead]). Waits
+/// a turn so the read state and evidence include the marks just written.
+void syncReadsInConversation(CatchUpReader reader, String channelId) {
+  if (reader is! MobileCatchUpReader) return;
+  Future<void>(() => reader.syncChannelRead(channelId));
+}
+
 /// Catch-up's reads over the app's shared read state.
 ///
 /// Each read is decided now, from the evidence the card showed, and written
@@ -199,6 +207,18 @@ class MobileCatchUpReader implements CatchUpReader {
     }
     _syncWaiting.remove(channelId);
     _writes.markContextRead(channelId, through);
+  }
+
+  /// Saves [channelId]'s synced mark after reading in the conversation
+  /// itself, the same way a Catch-up read does (see [_syncChannelRead]): a
+  /// mention or message read there by its own `msg:` mark otherwise stayed
+  /// unread on the web and every other device.
+  void syncChannelRead(String channelId) {
+    // A card still waiting syncs when it is written.
+    if (_pending.keys.any((key) => parseCardKey(key).channelId == channelId)) {
+      return;
+    }
+    _syncChannelRead(channelId);
   }
 
   /// Retries every channel whose synced mark waits for complete evidence.

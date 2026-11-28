@@ -32,7 +32,9 @@ const readingDwell = Duration(milliseconds: 300);
 ///   thread only while the root is loaded, so `buzz-app` keeps reply marks.
 ///   Unlike `buzz-app`, the message a link opened is readable once any part
 ///   of it shows, since a phone often cannot fit a long one.
-/// - Automatic reading never writes the channel mark. Only an explicit
+/// - Automatic reading writes the channel mark only in a DM's own timeline,
+///   through its newest loaded message, as Snack web reads a DM whole: it is
+///   the DM read that syncs to other devices. Elsewhere only an explicit
 ///   Mark read does that.
 ///
 /// [loaded] is every message loaded for the channel or thread, including
@@ -113,6 +115,25 @@ Map<String, int> readingMarks({
   if (liveBottom != null) markMessage(liveBottom);
 
   visible.forEach(markMessage);
+  // SNACK: reading a DM reads all of it through its newest loaded message,
+  // as Snack web does, with the channel mark: the one DM read that syncs.
+  // `msg:` marks stay on this device, so a DM read only by them stayed
+  // unread (and in Catch-up) on the web and every other device.
+  if (isDm &&
+      threadRootId == null &&
+      !readState.isForcedUnread(channelId) &&
+      (liveBottom != null || visible.isNotEmpty)) {
+    final clock = now ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final newest = loaded.fold<int?>(
+      null,
+      (at, message) =>
+          at == null || message.createdAt > at ? message.createdAt : at,
+    );
+    if (newest != null) {
+      final cut = newest < clock ? newest : clock;
+      if ((markerOf(channelId) ?? -1) < cut) marks[channelId] = cut;
+    }
+  }
   return marks;
 }
 

@@ -669,6 +669,11 @@ class _MessageList extends HookConsumerWidget {
       for (final mark in marks.entries) {
         notifier.markContextRead(mark.key, mark.value);
       }
+      // SNACK: a mention or DM message read here by its own mark syncs as
+      // the channel mark once nothing older stays unread.
+      if (marks.isNotEmpty) {
+        syncReadsInConversation(ref.read(catchUpReaderProvider), channelId);
+      }
     }
 
     // Reading starts once the timeline holds still for the dwell while this

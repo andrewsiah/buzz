@@ -294,18 +294,12 @@ class _SliverChannelsList extends HookConsumerWidget {
           return;
         }
 
-        final seeds = <String, int>{};
-        for (final channel in visibleChannels) {
-          if (readState.contexts.containsKey(channel.id)) {
-            continue;
-          }
-
-          final lastMessageAt = dateTimeToUnixSeconds(channel.lastMessageAt);
-          if (lastMessageAt != null) {
-            seeds[channel.id] = lastMessageAt;
-          }
-        }
-        ref.read(readStateProvider.notifier).seedContextsRead(seeds);
+        // SNACK: no first-landing baseline. It marked every conversation
+        // without a synced mark read on this device only (seeds never
+        // publish), so the phone hid unread DMs, mentions and replies that
+        // the web and every other device still showed, and Catch-up counts
+        // differed. Unread now comes from the synced read state alone, within
+        // the same 30-day horizon on every device.
         initialSeedComplete.value = true;
       });
     }, [readState.isReady, readState.pubkey, visibleChannels]);
