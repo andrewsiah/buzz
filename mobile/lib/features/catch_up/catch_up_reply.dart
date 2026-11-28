@@ -17,13 +17,15 @@ import '../../shared/widgets/feedback_snackbar.dart';
 import '../channels/channel.dart';
 import '../channels/send_message_provider.dart';
 
-/// Sends [content] to [channelId], inside the thread [rootId] when given.
+/// Sends [content] to [channelId], inside the thread [rootId] when given,
+/// @mentioning [mentionPubkeys] when given (else whoever the text names).
 typedef CatchUpReplySender =
     Future<void> Function({
       required String channelId,
       required Channel channel,
       String? rootId,
       required String content,
+      List<String>? mentionPubkeys,
     });
 
 /// Sends with the same path as the conversation and thread composers.
@@ -34,9 +36,11 @@ final catchUpReplySenderProvider = Provider<CatchUpReplySender>((ref) {
     required Channel channel,
     String? rootId,
     required String content,
+    List<String>? mentionPubkeys,
   }) => send.call(
     channelId: channelId,
     content: content,
+    mentionPubkeys: mentionPubkeys,
     channel: channel,
     parentEventId: rootId,
     rootEventId: rootId,
