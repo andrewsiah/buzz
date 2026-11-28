@@ -343,6 +343,34 @@ Future<Map<String, dynamic>> _run(
         'ok': true,
         'errors': errors.map((e) => e.split('\n').take(3).join(' | ')).toList(),
       };
+    case 'fieldText':
+      // What is typed in the composer's text box(es).
+      return {
+        'ok': true,
+        'texts': [
+          for (final e in find.byType(EditableText).evaluate())
+            (e.widget as EditableText).controller.text,
+        ],
+      };
+    case 'pasteImage':
+      // Pastes a small photo into the focused composer, the same path as
+      // inserting an image from the iOS keyboard (the photo picker is native
+      // and can't be driven from here).
+      final field = find.byType(EditableText).hitTestable();
+      if (field.evaluate().isEmpty) return {'ok': false, 'error': 'no field'};
+      final state = tester.state<EditableTextState>(field.first);
+      state.insertContent(
+        KeyboardInsertedContent(
+          mimeType: 'image/png',
+          uri: 'snack-e2e://photo.png',
+          data: base64Decode(_e2ePhotoPng),
+        ),
+      );
+      await _pumpFor(
+        tester,
+        Duration(milliseconds: (cmd['settle'] as int?) ?? 1500),
+      );
+      return {'ok': true};
     case 'unfocus':
       FocusManager.instance.primaryFocus?.unfocus();
       await SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
@@ -353,3 +381,7 @@ Future<Map<String, dynamic>> _run(
   }
   return {'ok': false, 'error': 'unknown op ${cmd['op']}'};
 }
+
+// A 64x64 orange square for the pasteImage op.
+const _e2ePhotoPng =
+    'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeElEQVR4nO3PUQkAIBTAwBfMiHbWEH4cwmABbnP2+rrhgga0oAEtaEALGtCCBrSgAS1oQAsa0IIGtKABLWhACxrQgga0oAEtaEALGtCCBrSgAS1oQAsa0IIGtKABLWhACxrQgga0oAEtaEALGtCCBrSgAS1oQAseu5YecaXaMBakAAAAAElFTkSuQmCC';
