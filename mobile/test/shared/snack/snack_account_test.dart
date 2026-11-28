@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:buzz/shared/snack/snack_account.dart';
 import 'package:buzz/shared/snack/snack_sign_in.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -175,6 +176,96 @@ void main() {
         wrongScheme.signInWithGoogle(),
         throwsA(isA<SnackAccountException>()),
       );
+    },
+  );
+
+  test(
+    'Sign in with Apple sends the token with the nonce Apple saw hashed',
+    () async {
+      const raw = 'raw-nonce-0123456789abcdef-raw-nonce';
+      String? hashedSeen;
+      final requests = <http.Request>[];
+      final account = SnackAccount(
+        origin: Uri.parse('https://snack.example.org'),
+        apple: (hashed) async {
+          hashedSeen = hashed;
+          return {'identityToken': 'apple.jwt.token', 'name': ' Maya Lin '};
+        },
+        client: () => MockClient((request) async {
+          requests.add(request);
+          return http.Response(
+            '{"signedIn":true}',
+            200,
+            headers: {'set-cookie': 'snack_session=a.1.sig; Path=/; HttpOnly'},
+          );
+        }),
+      );
+      expect(await account.signInWithApple(rawNonce: raw), isTrue);
+      expect(hashedSeen, sha256.convert(utf8.encode(raw)).toString());
+      final post = requests.single;
+      expect(post.method, 'POST');
+      expect(post.url.path, '/api/auth/apple');
+      expect(jsonDecode(post.body), {
+        'identityToken': 'apple.jwt.token',
+        'nonce': raw,
+        'name': 'Maya Lin',
+      });
+      expect(await account.hasSession, isTrue);
+
+      // A fresh nonce each time, never sent to Apple in the clear.
+      final nonces = <String>{};
+      final hashes = <String>{};
+      final twice = SnackAccount(
+        apple: (hashed) async {
+          hashes.add(hashed);
+          return {'identityToken': 't'};
+        },
+        client: () => MockClient((request) async {
+          final body = jsonDecode(request.body) as Map;
+          nonces.add(body['nonce'] as String);
+          expect(body.containsKey('name'), isFalse);
+          return http.Response(
+            '',
+            200,
+            headers: {'set-cookie': 'snack_session=b.1.sig'},
+          );
+        }),
+      );
+      await twice.signInWithApple();
+      await twice.signInWithApple();
+      expect(nonces, hasLength(2));
+      expect(hashes.intersection(nonces), isEmpty);
+
+      final cancelled = SnackAccount(
+        apple: (_) async => null,
+        client: () => MockClient((_) async => fail('no request expected')),
+      );
+      expect(await cancelled.signInWithApple(), isFalse);
+
+      final broken = SnackAccount(
+        apple: (_) async => throw PlatformException(code: 'unavailable'),
+        client: () => MockClient((_) async => fail('no request expected')),
+      );
+      await expectLater(
+        broken.signInWithApple(),
+        throwsA(isA<SnackAccountException>()),
+      );
+
+      FlutterSecureStorage.setMockInitialValues({});
+      final rejected = SnackAccount(
+        apple: (_) async => {'identityToken': 'forged'},
+        client: () => MockClient(
+          (_) async => http.Response(
+            '{"error":"Apple sign-in didn\'t finish. Try again."}',
+            401,
+          ),
+        ),
+      );
+      await expectLater(
+        rejected.signInWithApple(),
+        throwsA(isA<SnackAccountException>()),
+      );
+      expect(await rejected.hasSession, isFalse);
     },
   );
 

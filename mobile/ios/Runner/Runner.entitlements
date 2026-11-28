@@ -6,6 +6,11 @@
 	     Attest or declared age range: the app.wesnack.ios App ID has none of
 	     those capabilities yet, and the Notification Service extension is not
 	     embedded. Buzz's full list is in this file's git history. -->
+	<!-- SNACK: Sign in with Apple (guideline 4.8); enabled on the App ID. -->
+	<key>com.apple.developer.applesignin</key>
+	<array>
+		<string>Default</string>
+	</array>
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)$(BUZZ_KEYCHAIN_ACCESS_GROUP)</string>

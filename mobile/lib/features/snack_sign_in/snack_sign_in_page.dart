@@ -11,8 +11,8 @@ import '../../shared/theme/app_theme.dart';
 import '../../shared/theme/grid.dart';
 import '../../shared/theme/theme_extensions.dart';
 
-/// First-launch sign-in with a Snack account: an emailed code, or Google on
-/// iOS. [onOtherWays] opens the invite link / QR / saved-key entry.
+/// First-launch sign-in with a Snack account: an emailed code, or Apple and
+/// Google on iOS. [onOtherWays] opens the invite link / QR / saved-key entry.
 class SnackSignInPage extends HookConsumerWidget {
   const SnackSignInPage({super.key, required this.onOtherWays});
 
@@ -60,6 +60,14 @@ class SnackSignInPage extends HookConsumerWidget {
           onPressed: busy ? null : sendCode,
           child: Text(busy ? 'Sending…' : 'Send code'),
         ),
+        if (snackAppleSupported) ...[
+          const SizedBox(height: Grid.xxs),
+          _AppleButton(
+            onPressed: busy
+                ? null
+                : () => unawaited(notifier.signInWithApple()),
+          ),
+        ],
         if (snackGoogleSupported) ...[
           const SizedBox(height: Grid.xxs),
           OutlinedButton(
@@ -199,6 +207,33 @@ class SnackSignInPage extends HookConsumerWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Apple's sign-in button look (HIG): black on light, white on dark, Apple
+/// logo, same size as the other buttons.
+class _AppleButton extends StatelessWidget {
+  const _AppleButton({required this.onPressed});
+
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final background = dark ? Colors.white : Colors.black;
+    final foreground = dark ? Colors.black : Colors.white;
+    return FilledButton.icon(
+      key: const Key('snack-sign-in-apple'),
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        backgroundColor: background,
+        foregroundColor: foreground,
+        disabledBackgroundColor: background.withValues(alpha: 0.4),
+        disabledForegroundColor: foreground.withValues(alpha: 0.7),
+      ),
+      icon: const Icon(Icons.apple, size: 20),
+      label: const Text('Continue with Apple'),
     );
   }
 }

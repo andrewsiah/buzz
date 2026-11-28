@@ -129,3 +129,72 @@ final class BuzzBrowserAuthBridge: NSObject, ASWebAuthenticationPresentationCont
       .flatMap { $0.windows }.first(where: { $0.isKeyWindow }) ?? ASPresentationAnchor()
   }
 }
+
+/// SNACK: Sign in with Apple (App Store guideline 4.8). Shows Apple's own
+/// sheet and returns the identity token for the Snack server to verify.
+/// Channel `snack/apple_sign_in`, method `start` with `{nonce}` (sha256 hex of
+/// the raw nonce the app keeps). Errors: `cancelled`, `unavailable`.
+final class SnackAppleSignInBridge: NSObject, ASAuthorizationControllerDelegate,
+  ASAuthorizationControllerPresentationContextProviding
+{
+  private let channel: FlutterMethodChannel
+  private var pending: FlutterResult?
+  private var controller: ASAuthorizationController?
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "snack/apple_sign_in", binaryMessenger: messenger)
+    super.init()
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { return }
+      guard call.method == "start" else { result(FlutterMethodNotImplemented); return }
+      guard self.pending == nil,
+        let args = call.arguments as? [String: String],
+        let nonce = args["nonce"], !nonce.isEmpty
+      else { result(FlutterError(code: "unavailable", message: nil, details: nil)); return }
+      let request = ASAuthorizationAppleIDProvider().createRequest()
+      request.requestedScopes = [.fullName, .email]
+      request.nonce = nonce
+      let controller = ASAuthorizationController(authorizationRequests: [request])
+      controller.delegate = self
+      controller.presentationContextProvider = self
+      self.pending = result
+      self.controller = controller
+      controller.performRequests()
+    }
+  }
+
+  func authorizationController(
+    controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization
+  ) {
+    guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+      let tokenData = credential.identityToken,
+      let token = String(data: tokenData, encoding: .utf8)
+    else { finish(error: "unavailable"); return }
+    // Apple shares the name only on the very first sign-in.
+    let name = [credential.fullName?.givenName, credential.fullName?.familyName]
+      .compactMap { $0?.trimmingCharacters(in: .whitespaces) }
+      .filter { !$0.isEmpty }
+      .joined(separator: " ")
+    let result = pending
+    pending = nil
+    self.controller = nil
+    result?(["identityToken": token, "name": name])
+  }
+
+  func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+    let code = (error as? ASAuthorizationError)?.code
+    finish(error: code == .canceled ? "cancelled" : "unavailable")
+  }
+
+  private func finish(error code: String) {
+    let result = pending
+    pending = nil
+    controller = nil
+    result?(FlutterError(code: code, message: nil, details: nil))
+  }
+
+  func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+    UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .flatMap { $0.windows }.first(where: { $0.isKeyWindow }) ?? ASPresentationAnchor()
+  }
+}
