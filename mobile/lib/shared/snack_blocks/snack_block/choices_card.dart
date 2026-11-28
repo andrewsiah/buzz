@@ -36,16 +36,19 @@ class _ChoicesCard extends HookConsumerWidget {
         await answer(option);
       } catch (error) {
         if (key != null) picks.clear(key);
-        messenger?.showSnackBar(
-          const SnackBar(content: Text("Couldn't send that. Try again.")),
-        );
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showFeedbackSnackBar(
+            const SnackBar(content: Text("Couldn't send that. Try again.")),
+            kind: ToastKind.error,
+          );
         debugPrint('Snack choice failed: $error');
       } finally {
         if (context.mounted) sending.value = false;
       }
     }
 
-    return _CardFrame(
+    final card = _CardFrame(
       ink: ink,
       child: Column(
         key: const ValueKey('snack-choices-card'),
@@ -89,12 +92,21 @@ class _ChoicesCard extends HookConsumerWidget {
         ],
       ),
     );
+    // Answerable cards keep their taps: a dimmed or picked pill must not
+    // fall through to a row behind it (Catch Up opens the conversation).
+    return answer == null
+        ? card
+        : GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {},
+            child: card,
+          );
   }
 }
 
 /// The pill shape and size every choice shares, like web's small capsule.
 ButtonStyle _pillStyle(BuildContext context) => ButtonStyle(
-  minimumSize: const WidgetStatePropertyAll(Size(64, 40)),
+  minimumSize: const WidgetStatePropertyAll(Size(64, 44)),
   padding: const WidgetStatePropertyAll(
     EdgeInsets.symmetric(horizontal: Grid.xs, vertical: Grid.xxs),
   ),
@@ -172,11 +184,15 @@ class _PickedChoice extends StatelessWidget {
             SizedBox.square(
               dimension: 16,
               child: sending
-                  ? CircularProgressIndicator(strokeWidth: 2, color: text)
+                  ? CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: text,
+                      semanticsLabel: 'Sending',
+                    )
                   : Icon(BuzzIcons.check, size: 16, color: text),
             ),
             const SizedBox(width: Grid.half + Grid.quarter),
-            Text(option),
+            Flexible(child: Text(option)),
           ],
         ),
       ),
