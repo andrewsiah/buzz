@@ -2,6 +2,7 @@
 // conversation a card shows, and that threads open inside it.
 import 'package:buzz/features/catch_up/catch_up_card.dart';
 import 'package:buzz/features/catch_up/catch_up_messages.dart';
+import 'package:buzz/features/catch_up/catch_up_solo.dart';
 import 'package:buzz/features/catch_up/catch_up_sources.dart';
 import 'package:buzz/features/channels/channel.dart';
 import 'package:buzz/shared/profile/user_profile.dart';
@@ -32,8 +33,10 @@ List<Override> cardOverrides({
   List<CatchUpMessage>? timeline,
   String reply = 'thread reply',
   Map<String, UserProfile> profiles = const {},
+  List<String> legacySolo = const [],
 }) => [
   catchUpEvidenceProvider.overrideWithValue(const {}),
+  catchUpLegacySoloChatsProvider.overrideWithValue(legacySolo),
   catchUpMuteProvider.overrideWithValue(
     CatchUpMuteControl(muted: const {}, setMuted: (_, _) {}),
   ),

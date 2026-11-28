@@ -17,6 +17,7 @@ import '../../shared/widgets/feedback_snackbar.dart';
 import '../channels/channel.dart';
 import '../../shared/relay/relay.dart';
 import '../channels/send_message_provider.dart';
+import 'catch_up_solo.dart';
 
 /// Sends [content] to [channelId], inside the thread [rootId] when given,
 /// @mentioning [mentionPubkeys] when given (else whoever the text names).
@@ -42,7 +43,10 @@ final catchUpReplySenderProvider = Provider<CatchUpReplySender>((ref) {
     List<String>? mentionPubkeys,
   }) =>
       (rootId == null &&
-                  channel.isPersonalChat(ref.read(myPubkeyProvider), const [])
+                  channel.isPersonalChat(
+                    ref.read(myPubkeyProvider),
+                    ref.read(catchUpLegacySoloChatsProvider),
+                  )
               ? sendSolo
               : send)
           .call(
@@ -75,7 +79,7 @@ class CatchUpReplyBar extends HookConsumerWidget {
 
   /// Who a reply @mentions, looked up as it sends (a Solo chat's agent);
   /// null leaves it to whoever the text names.
-  final Future<List<String>> Function()? recipients;
+  final Future<List<String>?> Function()? recipients;
 
   /// The thread the reply goes in; null posts in the conversation.
   final String? rootId;

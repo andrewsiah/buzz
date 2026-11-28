@@ -18,6 +18,7 @@ import '../channels/channel.dart';
 import '../channels/channel_identity_names_provider.dart';
 import '../channels/channel_mutes/channel_mutes_provider.dart';
 import '../channels/date_formatters.dart';
+import '../channels/me/me_assistant_picker.dart';
 import '../channels/message_content.dart';
 import '../channels/small_avatar.dart';
 import '../channels/thread_replies_provider.dart';
@@ -273,18 +274,30 @@ class CatchUpCard extends HookConsumerWidget {
     // is enough to reply.
     final replyChannel = channel ?? evidence?.channel;
     final replied = onReplied;
-    // In the viewer's own Solo chat a top-level reply goes to its agent, as
-    // the chat's composer does; thread replies go to the thread as usual.
-    // Looked up against the app's container: a spoken reply can still be
-    // sending after its card has left the stack.
+    // In the viewer's own Solo chat a reply @mentions its agent, as the
+    // chat's composer does. A thread reply still lands in the thread when no
+    // agent can be picked. Looked up against the app's container: a spoken
+    // reply can still be sending after its card has left the stack.
     final container = ProviderScope.containerOf(context, listen: false);
-    final soloRecipients =
-        thread == null &&
-            (replyChannel?.isPersonalChat(viewer, const []) ?? false)
-        ? () => container.read(catchUpSoloRecipientsProvider)(
-            container,
-            channelId,
-          )
+    final personal =
+        replyChannel?.isPersonalChat(
+          viewer,
+          ref.watch(catchUpLegacySoloChatsProvider),
+        ) ??
+        false;
+    final Future<List<String>?> Function()? soloRecipients = personal
+        ? () async {
+            final lookup = container.read(catchUpSoloRecipientsProvider)(
+              container,
+              channelId,
+            );
+            if (thread == null) return lookup;
+            try {
+              return await lookup;
+            } catch (_) {
+              return null;
+            }
+          }
         : null;
     final Widget? replyBar = replyChannel == null || replied == null
         ? null
@@ -312,12 +325,18 @@ class CatchUpCard extends HookConsumerWidget {
             required String authorPubkey,
             String? rootId,
           }) async {
+            final target = rootId ?? thread;
             await sendReply(
               channelId: replyChannel.id,
               channel: replyChannel,
-              rootId: rootId ?? thread,
+              rootId: target,
               content: option,
-              mentionPubkeys: [authorPubkey],
+              // A Solo chat checks its agent, like the chat's own answers.
+              mentionPubkeys: personal && target == null
+                  ? await meRecipientsIn(container, channelId, null, [
+                      authorPubkey,
+                    ])
+                  : [authorPubkey],
             );
             replied();
           };

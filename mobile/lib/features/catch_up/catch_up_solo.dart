@@ -12,7 +12,12 @@ import '../channels/me/me_assistant_picker.dart';
 import '../channels/me/me_chat_assistant.dart';
 import '../channels/me/me_messages_provider.dart';
 
-/// Looks up who a top-level Solo reply @mentions; a provider so tests can
+/// Solo chats from before the `buzz.solo` label, by id.
+final catchUpLegacySoloChatsProvider = Provider<List<String>>(
+  (ref) => ref.watch(meGroupsProvider).value?.channels ?? const [],
+);
+
+/// Looks up who a Solo reply @mentions; a provider so tests can
 /// stand in for the agent directory.
 typedef CatchUpSoloRecipients =
     Future<List<String>> Function(ProviderContainer ref, String channelId);
