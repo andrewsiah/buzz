@@ -68,24 +68,13 @@ class _ProgressCard extends HookWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              children: [
-                Icon(icon, size: 16, color: tone),
-                const SizedBox(width: Grid.half),
-                Flexible(
-                  child: Text(
-                    '$label · $elapsed',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.textTheme.labelMedium?.copyWith(
-                      color: tone,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
+            _StatusChip(
+              icon: icon,
+              text: '$label · $elapsed',
+              tone: tone,
+              onAccent: ink != null,
             ),
-            const SizedBox(height: Grid.half),
+            const SizedBox(height: Grid.xxs),
             Text(
               progress.title,
               maxLines: 2,
@@ -95,16 +84,66 @@ class _ProgressCard extends HookWidget {
                 fontWeight: FontWeight.w600,
               ),
             ),
-            const SizedBox(height: Grid.quarter),
+            const SizedBox(height: Grid.half),
             Text(
               detail,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: context.textTheme.bodySmall?.copyWith(color: quiet),
+              style: context.textTheme.bodyMedium?.copyWith(
+                color: quiet,
+                height: 1.35,
+              ),
             ),
           ],
         ),
       ),
     );
   }
+}
+
+/// Web's status pill: icon and words on a soft wash of the status color.
+class _StatusChip extends StatelessWidget {
+  const _StatusChip({
+    required this.icon,
+    required this.text,
+    required this.tone,
+    required this.onAccent,
+  });
+
+  final IconData icon;
+  final String text;
+  final Color tone;
+  final bool onAccent;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.fromLTRB(
+      Grid.xxs - Grid.quarter,
+      Grid.quarter + 1,
+      Grid.xxs + Grid.quarter,
+      Grid.quarter + 1,
+    ),
+    decoration: ShapeDecoration(
+      color: tone.withValues(alpha: onAccent ? 0.18 : 0.14),
+      shape: const StadiumBorder(),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14, color: tone),
+        const SizedBox(width: Grid.half + Grid.quarter),
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.textTheme.labelMedium?.copyWith(
+              color: tone,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }

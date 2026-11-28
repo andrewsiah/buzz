@@ -92,6 +92,7 @@ void main() {
             required channel,
             rootId,
             required content,
+            mentionPubkeys,
           }) async {
             if (sendError != null) throw sendError;
             sent.add((channelId: channelId, rootId: rootId, content: content));

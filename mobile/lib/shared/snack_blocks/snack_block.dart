@@ -3,12 +3,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../snack_web/snack_web_only_block.dart';
 import '../theme/buzz_icons.dart';
 import '../theme/theme.dart';
+import '../widgets/feedback_snackbar.dart';
 import 'snack_block_specs.dart';
 import 'snack_choice_picks.dart';
 
@@ -77,7 +79,9 @@ class SnackBlock extends ConsumerWidget {
   }
 }
 
-/// A card's frame: a quiet outlined box that also reads on accent bubbles.
+/// A card's frame, like Snack web's inset card: a softly filled, rounded
+/// panel with a hairline edge that reads on plain rows, gray bubbles and
+/// accent bubbles, in light and dark.
 class _CardFrame extends StatelessWidget {
   const _CardFrame({required this.child, this.ink});
 
@@ -86,17 +90,28 @@ class _CardFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final border = (ink ?? context.colors.outlineVariant).withValues(
-      alpha: ink == null ? 1 : 0.4,
-    );
+    final colors = context.colors;
+    final tint = ink;
+    final fill = tint == null
+        ? colors.surface.withValues(alpha: 0.72)
+        : tint.withValues(alpha: 0.08);
+    final edge = tint == null
+        ? colors.outlineVariant.withValues(alpha: 0.7)
+        : tint.withValues(alpha: 0.24);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: Grid.half),
+      padding: const EdgeInsets.symmetric(vertical: Grid.half + Grid.quarter),
       child: Container(
         width: double.infinity,
-        padding: const EdgeInsets.all(Grid.twelve),
+        padding: const EdgeInsets.fromLTRB(
+          Grid.xs - Grid.quarter,
+          Grid.twelve + Grid.quarter,
+          Grid.xs - Grid.quarter,
+          Grid.twelve + Grid.quarter,
+        ),
         decoration: BoxDecoration(
-          border: Border.all(color: border),
-          borderRadius: BorderRadius.circular(Radii.lg),
+          color: fill,
+          border: Border.all(color: edge, width: 0.5),
+          borderRadius: BorderRadius.circular(Radii.lg + Grid.half),
         ),
         child: child,
       ),

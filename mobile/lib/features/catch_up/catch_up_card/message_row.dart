@@ -3,6 +3,7 @@ part of '../catch_up_card.dart';
 class _MessageList extends ConsumerWidget {
   const _MessageList({
     required this.channelId,
+    required this.viewer,
     required this.rows,
     required this.dividerId,
     required this.onOpen,
@@ -10,6 +11,7 @@ class _MessageList extends ConsumerWidget {
   });
 
   final String channelId;
+  final String? viewer;
   final List<CatchUpMessage> rows;
   final String? dividerId;
   final ValueChanged<String> onOpen;
@@ -37,6 +39,9 @@ class _MessageList extends ConsumerWidget {
               author: labelFor(row.pubkey),
               labelFor: labelFor,
               profiles: profiles,
+              ownMessage:
+                  viewer != null &&
+                  row.pubkey.toLowerCase() == viewer!.toLowerCase(),
               onOpen: () => onOpen(row.id),
               onOpenThread: onOpenThread == null || row.replyCount == 0
                   ? null
@@ -55,6 +60,7 @@ class _MessageRow extends StatelessWidget {
     required this.author,
     required this.labelFor,
     required this.profiles,
+    required this.ownMessage,
     required this.onOpen,
     required this.onOpenThread,
   });
@@ -63,11 +69,19 @@ class _MessageRow extends StatelessWidget {
   final String author;
   final String Function(String pubkey) labelFor;
   final Map<String, UserProfile> profiles;
+
+  /// The viewer's own message: its choice cards only list, as in chat.
+  final bool ownMessage;
   final VoidCallback onOpen;
   final VoidCallback? onOpenThread;
 
   @override
   Widget build(BuildContext context) {
+    final choiceSender = SnackChoiceScope.maybeOf(context);
+    final SnackChoiceAnswer? answerChoice = choiceSender == null || ownMessage
+        ? null
+        : (option) =>
+              choiceSender(option: option, authorPubkey: message.pubkey);
     final mentioned = {
       for (final pubkey in mentionedPubkeysFromTags(message.tags))
         pubkey.toLowerCase(),
@@ -134,6 +148,7 @@ class _MessageRow extends StatelessWidget {
                       for (final pubkey in mentioned) pubkey: labelFor(pubkey),
                     },
                     choiceKey: message.id,
+                    onChoice: answerChoice,
                     baseStyle: messageBodyTextStyle.copyWith(
                       color: context.colors.onSurface,
                     ),

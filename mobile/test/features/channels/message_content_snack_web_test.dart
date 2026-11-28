@@ -155,7 +155,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('without a sender, choices are listed, not buttons', (
+  testWidgets('without a sender, choices show as quiet pills, not buttons', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -169,8 +169,10 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Pick one'), findsOne);
-    expect(find.text('• Red'), findsOne);
+    expect(find.text('Red'), findsOne);
+    expect(find.text('Blue'), findsOne);
     expect(find.byType(OutlinedButton), findsNothing);
+    expect(find.byType(FilledButton), findsNothing);
   });
 }
 
