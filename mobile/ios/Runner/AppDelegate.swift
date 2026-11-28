@@ -849,37 +849,38 @@ import os.log
         return
       }
 
-      guard let image = UIImage(data: typedData.data) else {
-        result(
-          FlutterError(
-            code: "sanitize_failed",
-            message: "Unable to decode picked image.",
-            details: nil
-          )
-        )
-        return
-      }
-
-      do {
-        guard let sanitizedData = try MediaSanitizer.sanitizeImage(image, mimeType: mimeType) else {
-          result(
-            FlutterError(
+      // Decoding and re-encoding a camera photo takes long enough to drop
+      // frames, so it runs off the main thread.
+      DispatchQueue.global(qos: .userInitiated).async {
+        let reply: Any
+        do {
+          // Photos are resized to send fast; PNG/WebP (screenshots,
+          // graphics) keep every pixel.
+          let sanitizedData: Data?
+          if mimeType == "image/jpeg" {
+            sanitizedData = try MediaSanitizer.encodePhotoJpeg(typedData.data)
+          } else if let image = UIImage(data: typedData.data) {
+            sanitizedData = try MediaSanitizer.sanitizeImage(image, mimeType: mimeType)
+          } else {
+            sanitizedData = nil
+          }
+          if let sanitizedData {
+            reply = FlutterStandardTypedData(bytes: sanitizedData)
+          } else {
+            reply = FlutterError(
               code: "sanitize_failed",
               message: "Unable to sanitize picked image.",
               details: mimeType
             )
-          )
-          return
-        }
-        result(FlutterStandardTypedData(bytes: sanitizedData))
-      } catch {
-        result(
-          FlutterError(
+          }
+        } catch {
+          reply = FlutterError(
             code: "sanitize_failed",
             message: "Unable to sanitize picked image.",
             details: mimeType
           )
-        )
+        }
+        DispatchQueue.main.async { result(reply) }
       }
     case "transcodeImageToJpeg":
       guard let typedData = call.arguments as? FlutterStandardTypedData else {
@@ -893,37 +894,22 @@ import os.log
         return
       }
 
-      guard let image = UIImage(data: typedData.data) else {
-        result(
-          FlutterError(
-            code: "transcode_failed",
-            message: "Unable to convert picked image to JPEG.",
-            details: nil
-          )
-        )
-        return
-      }
-
-      do {
-        guard let jpegData = try MediaSanitizer.encodeJpeg(image) else {
-          result(
-            FlutterError(
-              code: "transcode_failed",
-              message: "Unable to convert picked image to JPEG.",
-              details: nil
+      // HEIC camera photos: resized off the main thread, like JPEG picks.
+      DispatchQueue.global(qos: .userInitiated).async {
+        let jpegData = try? MediaSanitizer.encodePhotoJpeg(typedData.data)
+        DispatchQueue.main.async {
+          if let jpegData {
+            result(FlutterStandardTypedData(bytes: jpegData))
+          } else {
+            result(
+              FlutterError(
+                code: "transcode_failed",
+                message: "Unable to convert picked image to JPEG.",
+                details: nil
+              )
             )
-          )
-          return
+          }
         }
-        result(FlutterStandardTypedData(bytes: jpegData))
-      } catch {
-        result(
-          FlutterError(
-            code: "transcode_failed",
-            message: "Unable to convert picked image to JPEG.",
-            details: nil
-          )
-        )
       }
     case "transcodeVideoToMp4":
       guard let sourcePath = call.arguments as? String else {
