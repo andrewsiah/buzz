@@ -62,6 +62,7 @@ void main() {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    addTearDown(UploadProgress.instance.clearForTest);
     final relay = FakeRelay();
     final uploads = _Uploads();
     final photos = await tester.runAsync(() async {

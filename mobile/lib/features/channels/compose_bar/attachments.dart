@@ -972,7 +972,9 @@ _EagerAttachmentUploads _useEagerAttachmentUploads(
   WidgetRef ref,
   ValueNotifier<List<_PendingAttachment>> attachments,
 ) {
-  final eagerUploads = useMemoized(_EagerAttachmentUploads.new);
+  final eagerUploads = useMemoized(
+    () => _EagerAttachmentUploads(() => ref.read(mediaUploadServiceProvider)),
+  );
   useEffect(() => eagerUploads.dispose, [eagerUploads]);
   useEffect(() {
     eagerUploads.sync(ref.read(mediaUploadServiceProvider), attachments.value);

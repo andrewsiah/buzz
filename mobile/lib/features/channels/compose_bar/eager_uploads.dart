@@ -10,6 +10,7 @@ class _AttachmentUpload extends ChangeNotifier {
   final UploadCancellationToken token = UploadCancellationToken();
   late final Future<BlobDescriptor> future;
   double progress = 0;
+  double _shownProgress = 0;
   bool failed = false;
   bool done = false;
 
@@ -28,10 +29,12 @@ class _AttachmentUpload extends ChangeNotifier {
         onProgress: (value) {
           // A retry restarts the byte count; the ring never moves backwards.
           if (value <= progress) return;
-          final step = value - progress >= 0.01 || value == 1;
           progress = value;
           onProgress?.call();
-          if (step) notifyListeners();
+          if (value - _shownProgress >= 0.01 || value == 1) {
+            _shownProgress = value;
+            notifyListeners();
+          }
         },
         cancellationToken: token,
       );
@@ -101,7 +104,11 @@ const _composerPreparingAttachments = 6;
 /// posted until Send; an attachment removed before then has its upload
 /// cancelled. Listeners hear about every upload's progress, finish or failure.
 class _EagerAttachmentUploads extends ChangeNotifier {
+  /// The upload service in use now (it changes with the community).
+  final MediaUploadService Function() _service;
   final _byId = <int, _AttachmentUpload>{};
+
+  _EagerAttachmentUploads(this._service);
   final _slots = _ComposerUploadSlots(_composerPreparingAttachments);
 
   /// The upload of the attachment [id] while the composer still holds it.
@@ -136,11 +143,11 @@ class _EagerAttachmentUploads extends ChangeNotifier {
   }
 
   /// Tap to retry on a thumbnail whose upload failed.
-  void retry(MediaUploadService service, int id) {
+  void retry(int id) {
     final failed = _byId[id];
     if (failed == null || !failed.failed) return;
     _drop(id);
-    _start(service, failed.attachment);
+    _start(_service(), failed.attachment);
     notifyListeners();
   }
 
@@ -249,6 +256,7 @@ class _ThumbnailUploadState extends StatelessWidget {
             child: Semantics(
               button: true,
               label: 'Upload failed. Retry',
+              onTap: () => onRetry(attachmentId),
               excludeSemantics: true,
               child: GestureDetector(
                 key: ValueKey('compose-attachment-retry:$attachmentId'),

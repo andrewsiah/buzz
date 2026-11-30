@@ -440,10 +440,12 @@ class OutboxNotifier extends Notifier<Map<String, OutboxItem>> {
     }
   }
 
-  /// Uploads every file not yet uploaded, all at once (the upload service
-  /// runs as many as the relay allows). Each finished file is saved straight
-  /// away, so a relaunch or retry only uploads what's left; one failure
-  /// fails the attempt after the others settle.
+  /// Uploads every file not yet uploaded: photos up to
+  /// [maxConcurrentMediaUploads] at once, videos and other files (read whole
+  /// into memory, videos transcoded first) one at a time alongside. Each
+  /// finished file is saved straight away, so a relaunch or retry only
+  /// uploads what's left; one failure fails the attempt after the others
+  /// settle.
   Future<OutboxItem> _uploadMissing(OutboxItem item) async {
     if (item.allUploaded) return item;
     final upload = ref.read(outboxUploaderProvider);
@@ -476,9 +478,32 @@ class OutboxNotifier extends Notifier<Map<String, OutboxItem>> {
       await _update(latest.copyWith(attachments: attachments));
     }
 
-    await Future.wait([
+    final missing = [
       for (final (i, attachment) in item.attachments.indexed)
-        if (!attachment.isUploaded) uploadOne(i, attachment),
+        if (!attachment.isUploaded) (i, attachment),
+    ];
+    Future<void> lane(
+      Iterable<(int, OutboxAttachment)> files,
+      int width,
+    ) async {
+      final queue = files.toList();
+      Future<void> worker() async {
+        while (queue.isNotEmpty) {
+          final (i, attachment) = queue.removeAt(0);
+          await uploadOne(i, attachment);
+        }
+      }
+
+      final workers = [for (var n = 0; n < width; n++) worker()];
+      // Every worker settles before the first error is passed on.
+      await Future.wait(workers);
+    }
+
+    bool isImage((int, OutboxAttachment) file) =>
+        file.$2.kind == OutboxAttachmentKind.image;
+    await Future.wait([
+      lane(missing.where(isImage), maxConcurrentMediaUploads),
+      lane(missing.where((file) => !isImage(file)), 1),
     ]);
     final current = state[item.id];
     if (current == null) throw StateError('Deleted before it was sent');

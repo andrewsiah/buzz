@@ -6,7 +6,6 @@ class _ComposeBarLayout extends HookWidget {
   final List<_PendingAttachment> attachments;
   final ValueChanged<int> onRemoveAttachment;
   final _EagerAttachmentUploads attachmentUploads;
-  final ValueChanged<int> onRetryAttachmentUpload;
   final String? uploadError;
   final bool isExpanded;
   final _MarkdownEditingController controller;
@@ -43,7 +42,6 @@ class _ComposeBarLayout extends HookWidget {
     required this.attachments,
     required this.onRemoveAttachment,
     required this.attachmentUploads,
-    required this.onRetryAttachmentUpload,
     required this.uploadError,
     required this.isExpanded,
     required this.controller,
@@ -143,7 +141,7 @@ class _ComposeBarLayout extends HookWidget {
             attachments: attachments,
             onRemove: onRemoveAttachment,
             uploads: attachmentUploads,
-            onRetryUpload: onRetryAttachmentUpload,
+            onRetryUpload: attachmentUploads.retry,
           ),
           const SizedBox(height: Grid.xxs),
         ],

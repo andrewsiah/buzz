@@ -13,12 +13,17 @@ class UploadProgress extends ChangeNotifier {
 
   final Map<String, double> _values = {};
 
+  /// The value each key's listeners last heard, so slow 64 KB steps of a
+  /// big file still add up to a redraw every 1%.
+  final Map<String, double> _shown = {};
+
   /// The progress of the upload of [key], or null when none is running.
   double? of(String key) => _values[key];
 
   void begin(String key) {
     if (_values.containsKey(key)) return;
     _values[key] = 0;
+    _shown[key] = 0;
     notifyListeners();
   }
 
@@ -29,15 +34,20 @@ class UploadProgress extends ChangeNotifier {
     final next = value.clamp(0.0, 1.0);
     if (next <= previous) return;
     _values[key] = next;
-    if (next - previous >= 0.01 || next == 1 || previous == 0) {
+    if (next - (_shown[key] ?? 0) >= 0.01 || next == 1) {
+      _shown[key] = next;
       notifyListeners();
     }
   }
 
   void end(String key) {
+    _shown.remove(key);
     if (_values.remove(key) != null) notifyListeners();
   }
 
   @visibleForTesting
-  void clearForTest() => _values.clear();
+  void clearForTest() {
+    _values.clear();
+    _shown.clear();
+  }
 }

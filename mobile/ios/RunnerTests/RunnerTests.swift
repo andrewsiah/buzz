@@ -1969,6 +1969,7 @@ class RunnerTests: XCTestCase {
     let heavy = try cameraLikeJpeg(width: 1600, height: 1200, quality: 1.0, gps: true)
     let reencoded = try XCTUnwrap(MediaSanitizer.encodePhotoJpeg(heavy))
     XCTAssertLessThan(reencoded.count, heavy.count)
+    XCTAssertNotEqual(reencoded, try MediaSanitizer.scrubJpeg(heavy))
     XCTAssertEqual(try XCTUnwrap(UIImage(data: reencoded)).size, CGSize(width: 1600, height: 1200))
     try assertMatchesRelayImageMetadataPolicy(reencoded, mimeType: "image/jpeg")
   }

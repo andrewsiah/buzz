@@ -37,8 +37,8 @@ const _readClipboardImageMethod = 'readClipboardImage';
 const _clipboardHasImageMethod = 'clipboardHasImage';
 const _uploadAuthKind = 24242;
 
-/// Uploads one person runs at once. Snack's relay allows 8 per person
-/// (`BUZZ_MEDIA_MAX_CONCURRENT_UPLOADS_PER_PUBKEY`); a relay with a lower cap
+/// Uploads one person runs at once. A relay caps uploads per person
+/// (`BUZZ_MEDIA_MAX_CONCURRENT_UPLOADS_PER_PUBKEY`); one with a lower cap
 /// answers 429 past it, and the service then runs fewer for a while (see
 /// [_UploadSlots.busy]) instead of failing.
 const maxConcurrentMediaUploads = 4;
