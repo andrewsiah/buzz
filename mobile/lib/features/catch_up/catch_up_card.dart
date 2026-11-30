@@ -129,9 +129,12 @@ class CatchUpCard extends HookConsumerWidget {
   onOpen;
   final ValueChanged<CatchUpAction> onDecide;
 
-  /// A reply sent from the card's reply box landed: the card is handled.
-  /// Without it the card has no reply box. Every other card has one,
-  /// Solo chats included (their replies go to the chat's agent).
+  /// A choice button's answer landed: the card is handled. Typed and spoken
+  /// replies from the reply box don't call it: the card stays, shows them in
+  /// its messages and the box is ready for another (Andrew, 2026-11-30: "keep
+  /// showing the same card ... I'll just swipe"). Without it the card has no
+  /// reply box. Every other card has one, Solo chats included (their replies
+  /// go to the chat's agent).
   final VoidCallback? onReplied;
 
   @override
@@ -309,7 +312,9 @@ class CatchUpCard extends HookConsumerWidget {
                 : replyChannel.isDm
                 ? 'Message $title'
                 : 'Message #${replyChannel.name}',
-            onSent: replied,
+            // The card stays for more replies; only a swipe or a button
+            // moves on.
+            onSent: () {},
             recipients: soloRecipients,
           );
 
