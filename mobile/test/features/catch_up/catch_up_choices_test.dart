@@ -1,6 +1,9 @@
 // Choice cards on Catch-up cards are real buttons: a tap answers the asker in
-// the card's conversation or thread, like the reply box, and the next card
-// comes up. The viewer's own cards only list their options. A failed answer
+// the card's conversation or thread, like the reply box. The card stays up
+// with the pick checked and the box asking for more context (Andrew,
+// 2026-11-30: "you should not move me on ... because you'll be able to add
+// more context even after answering"); only Mark as read or Keep unread moves
+// on. The viewer's own cards only list their options. A failed answer
 // keeps the card and gives the buttons back.
 import 'package:buzz/features/catch_up/catch_up_messages.dart';
 import 'package:buzz/features/catch_up/catch_up_page.dart';
@@ -31,7 +34,7 @@ String _choices(String question, List<String> options) =>
     '```';
 
 void main() {
-  testWidgets('answers a choice card from the stack, then moves on', (
+  testWidgets('answers a choice card and stays for more context', (
     tester,
   ) async {
     final me = 'a' * 64;
@@ -128,7 +131,9 @@ void main() {
       isNotNull,
     );
 
-    // A tap answers in the DM, @mentioning the asker; the next card shows.
+    // A tap answers in the DM, @mentioning the asker. The card stays: the
+    // pick keeps its check, the other buttons are spent, nothing is marked
+    // read and the box asks for more.
     sendError = null;
     await tester.tap(find.widgetWithText(OutlinedButton, 'Approve'));
     await tester.pump();
@@ -136,11 +141,47 @@ void main() {
     expect(sent, [
       (channelId: 'alice', rootId: null, content: 'Approve', mentions: author),
     ]);
+    expect(reader.calls, isEmpty);
+    expect(find.text('2 Left'), findsOneWidget);
+    expect(find.text('Post this on X?'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Approve'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Approve'), findsNothing);
+    expect(
+      tester
+          .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Skip'))
+          .onPressed,
+      isNull,
+    );
+    final field = find.byKey(const ValueKey('catch-up-reply-field'));
+    expect(field, findsOneWidget);
+    expect(find.text('Add more context…'), findsOneWidget);
+
+    // More context from the box goes to the same DM; still the same card.
+    await tester.enterText(field, 'but cut the last line');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('catch-up-reply-send')));
+    await tester.pump();
+    await tester.pump();
+    expect(sent.last, (
+      channelId: 'alice',
+      rootId: null,
+      content: 'but cut the last line',
+      mentions: null,
+    ));
+    expect(reader.calls, isEmpty);
+    expect(find.text('2 Left'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Approve'), findsOneWidget);
+
+    // Mark as read moves on.
+    await tester.tap(find.widgetWithText(FilledButton, 'Mark as read'));
+    await tester.pump();
+    await tester.pump();
     expect(reader.calls['markChannelRead'], ['alice']);
     expect(find.text('1 Left'), findsOneWidget);
     expect(find.text('New replies in a thread'), findsOneWidget);
+    expect(find.text('Add more context…'), findsNothing);
 
-    // On a thread card the answer goes into that thread.
+    // On a thread card the answer goes into that thread; the card stays.
     await tester.tap(find.widgetWithText(OutlinedButton, 'Wait'));
     await tester.pump();
     await tester.pump();
@@ -150,7 +191,16 @@ void main() {
       content: 'Wait',
       mentions: author,
     ));
-    expect(reader.calls['readThread'], ['launch', 'root1']);
+    expect(reader.calls['readThread'], isNull);
+    expect(find.text('1 Left'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Wait'), findsOneWidget);
+    expect(find.text('Add more context…'), findsOneWidget);
+
+    // Keep unread moves on too, and still reads nothing.
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Keep unread'));
+    await tester.pump();
+    await tester.pump();
+    expect(reader.calls.keys, ['markChannelRead']);
     expect(find.text("You're all caught up"), findsOneWidget);
   });
 }
