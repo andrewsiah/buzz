@@ -1149,13 +1149,13 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .filter(|&v| v > 0)
-                .unwrap_or(8);
+                .unwrap_or(16);
         let media_max_concurrent_uploads_per_pubkey: u32 =
             std::env::var("BUZZ_MEDIA_MAX_CONCURRENT_UPLOADS_PER_PUBKEY")
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .filter(|&v| v > 0)
-                .unwrap_or(2)
+                .unwrap_or(8)
                 .min(u32::try_from(media_max_concurrent_uploads).unwrap_or(u32::MAX));
         let media_uploads_per_minute: u32 = std::env::var("BUZZ_MEDIA_UPLOADS_PER_MINUTE")
             .ok()
