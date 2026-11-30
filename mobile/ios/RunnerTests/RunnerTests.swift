@@ -1850,9 +1850,13 @@ class RunnerTests: XCTestCase {
 
   /// A camera-sized JPEG (quality 1.0, like the old upload path) whose
   /// content doesn't compress to nothing.
-  private func cameraLikeJpeg(width: Int, height: Int, orientation: Int = 1) throws -> Data {
+  private func cameraLikeJpeg(
+    width: Int, height: Int, orientation: Int = 1, quality: CGFloat = 1.0,
+    gps: Bool = false
+  ) throws -> Data {
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
+    format.preferredRange = .standard
     let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
       .image { context in
         var generator = SystemRandomNumberGenerator()
@@ -1884,8 +1888,11 @@ class RunnerTests: XCTestCase {
       destination,
       try XCTUnwrap(image.cgImage),
       [
-        kCGImageDestinationLossyCompressionQuality: 1.0,
+        kCGImageDestinationLossyCompressionQuality: quality,
         kCGImagePropertyOrientation: orientation,
+        kCGImagePropertyGPSDictionary: gps
+          ? [kCGImagePropertyGPSLatitude: 37.33, kCGImagePropertyGPSLatitudeRef: "N"]
+          : [:],
       ] as CFDictionary
     )
     XCTAssertTrue(CGImageDestinationFinalize(destination))
@@ -1939,6 +1946,31 @@ class RunnerTests: XCTestCase {
     XCTAssertGreaterThan(rgba[0], 200)
     XCTAssertLessThan(rgba[1], 60)
     try assertMatchesRelayImageMetadataPolicy(encoded, mimeType: "image/jpeg")
+  }
+
+  func testEncodePhotoJpegNeverBloatsAnAlreadySmallPhoto() throws {
+    // Already within 2048 px, upright, sRGB and compressed harder than 0.8,
+    // with GPS in its EXIF: sent as itself, minus the metadata.
+    let original = try cameraLikeJpeg(width: 1600, height: 1200, quality: 0.4, gps: true)
+    let encoded = try XCTUnwrap(MediaSanitizer.encodePhotoJpeg(original))
+
+    XCTAssertEqual(encoded, try MediaSanitizer.scrubJpeg(original))
+    XCTAssertLessThan(encoded.count, original.count)
+    let decoded = try XCTUnwrap(UIImage(data: encoded))
+    XCTAssertEqual(decoded.size, CGSize(width: 1600, height: 1200))
+    let source = try XCTUnwrap(CGImageSourceCreateWithData(encoded as CFData, nil))
+    let properties = try XCTUnwrap(
+      CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    )
+    XCTAssertNil(properties[kCGImagePropertyGPSDictionary])
+    try assertMatchesRelayImageMetadataPolicy(encoded, mimeType: "image/jpeg")
+
+    // The same photo at full quality: the 0.8 re-encode is smaller, same size.
+    let heavy = try cameraLikeJpeg(width: 1600, height: 1200, quality: 1.0, gps: true)
+    let reencoded = try XCTUnwrap(MediaSanitizer.encodePhotoJpeg(heavy))
+    XCTAssertLessThan(reencoded.count, heavy.count)
+    XCTAssertEqual(try XCTUnwrap(UIImage(data: reencoded)).size, CGSize(width: 1600, height: 1200))
+    try assertMatchesRelayImageMetadataPolicy(reencoded, mimeType: "image/jpeg")
   }
 
   func testSanitizeJpegSupportsDataSlices() throws {

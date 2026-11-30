@@ -469,169 +469,6 @@ Future<BlobDescriptor> _uploadPendingAttachment(
   ),
 };
 
-/// One attachment's upload, started when the photo was picked or at Send.
-class _AttachmentUpload {
-  final MediaUploadService service;
-  final UploadCancellationToken token = UploadCancellationToken();
-  late final Future<BlobDescriptor> future;
-  double progress = 0;
-  bool failed = false;
-
-  /// Told of each progress change once Send is waiting on this upload.
-  VoidCallback? onProgress;
-
-  _AttachmentUpload.start(
-    this.service,
-    _PendingAttachment attachment,
-    _ComposerUploadSlots slots,
-  ) {
-    future = slots.run(token, () {
-      return _uploadPendingAttachment(
-        service,
-        attachment,
-        onProgress: (value) {
-          // A retry restarts the byte count; the bar never moves backwards.
-          if (value <= progress) return;
-          progress = value;
-          onProgress?.call();
-        },
-        cancellationToken: token,
-      );
-    });
-    // Errors surface when Send awaits the upload; until then they only mark
-    // it as needing a fresh start.
-    future.then<void>((_) {}, onError: (_) => failed = true);
-  }
-}
-
-/// A first-come, first-served limit on attachment uploads in progress.
-class _ComposerUploadSlots {
-  int _free;
-  final _waiting = <Completer<void>>[];
-
-  _ComposerUploadSlots(this._free);
-
-  Future<T> run<T>(
-    UploadCancellationToken token,
-    Future<T> Function() action,
-  ) async {
-    if (_free > 0) {
-      _free -= 1;
-    } else {
-      final turn = Completer<void>();
-      _waiting.add(turn);
-      // A cancelled upload leaves the line instead of waiting for a turn.
-      await Future.any([turn.future, token.whenCancelled]);
-      if (!turn.isCompleted) {
-        _waiting.remove(turn);
-        throw const UploadCancelledException();
-      }
-    }
-    try {
-      if (token.isCancelled) throw const UploadCancelledException();
-      return await action();
-    } finally {
-      if (_waiting.isNotEmpty) {
-        _waiting.removeAt(0).complete();
-      } else {
-        _free += 1;
-      }
-    }
-  }
-}
-
-/// Starts uploading composer photos as soon as they're picked, so the upload
-/// (about 2.5 s per new photo on the live relay, mostly server time) runs
-/// while the person types instead of after they tap Send. Nothing is posted
-/// until Send; an attachment removed before then has its upload cancelled.
-class _EagerAttachmentUploads {
-  final _byId = <int, _AttachmentUpload>{};
-
-  /// At most this many attachments are read, resized and sent at once, so a
-  /// big pick doesn't hold every original photo in memory together.
-  final _slots = _ComposerUploadSlots(3);
-
-  /// Starts uploads for new photos and cancels those no longer attached.
-  void sync(MediaUploadService service, List<_PendingAttachment> attachments) {
-    final attachedIds = {for (final attachment in attachments) attachment.id};
-    for (final id in _byId.keys.toList()) {
-      if (!attachedIds.contains(id)) _byId.remove(id)!.token.cancel();
-    }
-    for (final attachment in attachments) {
-      if (attachment.kind != _PendingAttachmentKind.image) continue;
-      final existing = _byId[attachment.id];
-      if (existing != null && identical(existing.service, service)) continue;
-      existing?.token.cancel();
-      _byId[attachment.id] = _AttachmentUpload.start(
-        service,
-        attachment,
-        _slots,
-      );
-    }
-  }
-
-  /// Hands [attachment]'s upload to Send: the eager one when it is still
-  /// good for [service], otherwise a fresh one.
-  _AttachmentUpload take(
-    MediaUploadService service,
-    _PendingAttachment attachment,
-  ) {
-    final eager = _byId.remove(attachment.id);
-    if (eager != null && identical(eager.service, service) && !eager.failed) {
-      return eager;
-    }
-    eager?.token.cancel();
-    return _AttachmentUpload.start(service, attachment, _slots);
-  }
-
-  void dispose() {
-    for (final upload in _byId.values) {
-      upload.token.cancel();
-    }
-    _byId.clear();
-  }
-}
-
-/// Uploads every attachment at once (the service runs as many as the relay
-/// allows) and returns their descriptors in attachment order.
-Future<List<BlobDescriptor>> _uploadAttachmentsTogether(
-  List<_AttachmentUpload> uploads, {
-  required UploadCancellationToken cancellation,
-  required ValueChanged<double> onProgress,
-}) async {
-  if (uploads.isEmpty) return const [];
-  unawaited(
-    cancellation.whenCancelled.then((_) {
-      for (final upload in uploads) {
-        upload.token.cancel();
-      }
-    }),
-  );
-  void report() => onProgress(
-    uploads.fold<double>(0, (sum, upload) => sum + upload.progress) /
-        uploads.length,
-  );
-  for (final upload in uploads) {
-    upload.onProgress = report;
-  }
-  try {
-    report();
-    return await Future.wait([
-      for (final upload in uploads) upload.future,
-    ], eagerError: true);
-  } catch (_) {
-    // One failure fails the send; stop the rest instead of waiting on them.
-    for (final upload in uploads) {
-      upload.token.cancel();
-    }
-    rethrow;
-  } finally {
-    for (final upload in uploads) {
-      upload.onProgress = null;
-    }
-  }
-}
-
 class _AttachmentTrigger extends StatelessWidget {
   final _AttachmentSurface surface;
   final bool formattingOpen;
@@ -834,8 +671,15 @@ List<_PendingAttachment> _withoutAttachment(
 class _AttachmentStrip extends StatelessWidget {
   final List<_PendingAttachment> attachments;
   final ValueChanged<int> onRemove;
+  final _EagerAttachmentUploads uploads;
+  final ValueChanged<int> onRetryUpload;
 
-  const _AttachmentStrip({required this.attachments, required this.onRemove});
+  const _AttachmentStrip({
+    required this.attachments,
+    required this.onRemove,
+    required this.uploads,
+    required this.onRetryUpload,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -922,6 +766,14 @@ class _AttachmentStrip extends StatelessWidget {
                             ),
                           ),
                   ),
+                  if (attachment.kind == _PendingAttachmentKind.image)
+                    Positioned.fill(
+                      child: _ThumbnailUploadState(
+                        uploads: uploads,
+                        attachmentId: attachment.id,
+                        onRetry: onRetryUpload,
+                      ),
+                    ),
                   Positioned(
                     top: Grid.quarter,
                     right: Grid.quarter,
@@ -1081,17 +933,18 @@ ComposeBarOnSend _outboxFileSender(
   final headStarts = [
     for (final attachment in attachments)
       attachment.kind == _PendingAttachmentKind.image
-          ? eager.take(service, attachment).future
+          ? eager.take(service, attachment)
           : null,
   ];
   return (content, mentions, {mediaTags = const []}) async {
     final files = await _copyAttachmentsToOutbox(store, outboxId, attachments);
     for (final (index, upload) in headStarts.indexed) {
       if (upload == null) continue;
+      _forwardUploadProgress(upload, files[index].path);
       outbox.giveHeadStart(
         outboxId,
         index,
-        upload.then(
+        upload.future.then(
           (d) => (
             url: d.url,
             imeta: d.toImetaTag(),

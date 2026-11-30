@@ -15,3 +15,4 @@ export 'relay_session.dart';
 export 'relay_socket.dart';
 export 'signed_event_relay.dart';
 export 'local_media_aliases.dart';
+export 'upload_progress.dart';

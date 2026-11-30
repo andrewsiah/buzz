@@ -48,14 +48,56 @@ enum MediaSanitizer {
   /// Decodes a picked photo (JPEG, HEIC, ...) straight to at most
   /// `maxPixelSize` on its longest edge, upright, and re-encodes it as a
   /// metadata-free sRGB JPEG. ImageIO's thumbnail decode never builds the
-  /// full-resolution bitmap, so this is fast and light on memory.
+  /// full-resolution bitmap, so this is fast and light on memory, and it
+  /// never upscales a smaller photo.
+  ///
+  /// A JPEG that already fits, is upright and sRGB is sent as itself with
+  /// its metadata scrubbed when that is smaller than the re-encode, so an
+  /// already-compressed photo is never bloated or recompressed.
   static func encodePhotoJpeg(
     _ data: Data,
     maxPixelSize: Int = photoMaxPixelSize,
     quality: CGFloat = photoJpegQuality
   ) throws -> Data? {
-    guard let image = downscaledImage(data, maxPixelSize: maxPixelSize) else { return nil }
-    return try encodeJpeg(image, quality: quality)
+    guard let image = downscaledImage(data, maxPixelSize: maxPixelSize),
+      let encoded = try encodeJpeg(image, quality: quality)
+    else { return nil }
+    if let original = keepableOriginalJpeg(data, maxPixelSize: maxPixelSize),
+      original.count <= encoded.count
+    {
+      return original
+    }
+    return encoded
+  }
+
+  /// [data] with its metadata scrubbed, when sending it as is shows the same
+  /// picture as the re-encode: a JPEG within `maxPixelSize`, upright (the
+  /// scrub drops the EXIF orientation) and RGB in sRGB or untagged (the scrub
+  /// drops the color profile). Nil otherwise.
+  private static func keepableOriginalJpeg(_ data: Data, maxPixelSize: Int) -> Data? {
+    guard
+      data.count >= 3, data[data.startIndex] == 0xFF,
+      data[data.startIndex + 1] == 0xD8,
+      let source = CGImageSourceCreateWithData(
+        data as CFData,
+        [kCGImageSourceShouldCache: false] as CFDictionary
+      ),
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil)
+        as? [CFString: Any],
+      let width = properties[kCGImagePropertyPixelWidth] as? Int,
+      let height = properties[kCGImagePropertyPixelHeight] as? Int,
+      max(width, height) <= maxPixelSize,
+      (properties[kCGImagePropertyOrientation] as? Int ?? 1) == 1,
+      (properties[kCGImagePropertyColorModel] as? String) == (kCGImagePropertyColorModelRGB as String)
+    else {
+      return nil
+    }
+    if let profile = properties[kCGImagePropertyProfileName] as? String,
+      !profile.contains("sRGB")
+    {
+      return nil
+    }
+    return try? scrubJpeg(data)
   }
 
   static func downscaledImage(_ data: Data, maxPixelSize: Int) -> UIImage? {

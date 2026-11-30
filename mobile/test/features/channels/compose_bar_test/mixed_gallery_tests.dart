@@ -14,6 +14,7 @@ class _EagerPhotoService extends MediaUploadService {
   final started = <String>[];
   final tokens = <String, UploadCancellationToken?>{};
   final pending = <String, Completer<BlobDescriptor>>{};
+  final progress = <String, ValueChanged<double>?>{};
 
   @override
   Future<List<XFile>> pickGalleryImages() async => [
@@ -30,8 +31,12 @@ class _EagerPhotoService extends MediaUploadService {
     final name = image.path.split('/').last;
     started.add(name);
     tokens[name] = cancellationToken;
+    progress[name] = onProgress;
     return (pending[name] = Completer<BlobDescriptor>()).future;
   }
+
+  void fail(String name) =>
+      pending[name]!.completeError(Exception('upload failed (502)'));
 
   void finish(String name) => pending[name]!.complete(
     BlobDescriptor(
@@ -141,9 +146,10 @@ void _mixedGalleryTests() {
     await tester.pumpWidget(
       _buildComposeBar(
         uploadService: service,
-        onSend: (content, mentions, {mediaTags = const <List<String>>[]}) async {
-          sent = content;
-        },
+        onSend:
+            (content, mentions, {mediaTags = const <List<String>>[]}) async {
+              sent = content;
+            },
       ),
     );
     await _openSystemPhotoPicker(tester);
@@ -196,39 +202,95 @@ void _mixedGalleryTests() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('A big pick prepares at most three photos at a time', (
-    tester,
-  ) async {
+  testWidgets(
+    'A picked photo shows its upload filling, and retries a failure',
+    (tester) async {
+      final service = _EagerPhotoService();
+      String? sent;
+      await tester.pumpWidget(
+        _buildComposeBar(
+          uploadService: service,
+          onSend:
+              (content, mentions, {mediaTags = const <List<String>>[]}) async {
+                sent = content;
+              },
+        ),
+      );
+      await _openSystemPhotoPicker(tester);
+      await tester.pumpAndSettle();
+      Finder ring(double progress) => find.byWidgetPredicate(
+        (widget) => widget is UploadProgressRing && widget.progress == progress,
+      );
+      final retry = find.bySemanticsLabel('Upload failed. Retry');
+
+      // Both rings show the moment the photos are picked.
+      expect(ring(0), findsNWidgets(2));
+
+      service.progress['one.png']!(0.5);
+      await tester.pumpAndSettle();
+      expect(ring(0.5), findsOneWidget);
+      expect(
+        tester.getSemantics(find.byType(UploadProgressRing).first),
+        isSemantics(label: 'Uploading', value: '50%'),
+      );
+
+      // A failed upload says so on its thumbnail; tapping retries it.
+      service.fail('two.png');
+      await tester.pumpAndSettle();
+      expect(retry, findsOneWidget);
+      expect(find.byType(UploadProgressRing), findsOneWidget);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(service.started, ['one.png', 'two.png', 'two.png']);
+      expect(retry, findsNothing);
+      expect(ring(0), findsOneWidget);
+
+      // Finished uploads drop their rings; Send reuses them.
+      service.finish('one.png');
+      service.finish('two.png');
+      await tester.pumpAndSettle();
+      expect(find.byType(UploadProgressRing), findsNothing);
+      await _expandComposer(tester);
+      await tester.tap(find.byIcon(BuzzIcons.arrowUp));
+      await tester.pumpAndSettle();
+      expect(service.started, hasLength(3), reason: 'no re-upload');
+      expect(sent, contains('https://relay.example/two.png'));
+    },
+  );
+
+  testWidgets('A big pick prepares six photos at a time', (tester) async {
     final service = _EagerPhotoService([
-      for (var i = 1; i <= 5; i++) 'p$i.png',
+      for (var i = 1; i <= 8; i++) 'p$i.png',
     ]);
     String? sent;
     await tester.pumpWidget(
       _buildComposeBar(
         uploadService: service,
-        onSend: (content, mentions, {mediaTags = const <List<String>>[]}) async {
-          sent = content;
-        },
+        onSend:
+            (content, mentions, {mediaTags = const <List<String>>[]}) async {
+              sent = content;
+            },
       ),
     );
     await _openSystemPhotoPicker(tester);
     await tester.pumpAndSettle();
-    expect(service.started, ['p1.png', 'p2.png', 'p3.png']);
+    expect(service.started, [for (var i = 1; i <= 6; i++) 'p$i.png']);
 
     service.finish('p2.png');
     await tester.pumpAndSettle();
-    expect(service.started, ['p1.png', 'p2.png', 'p3.png', 'p4.png']);
+    expect(service.started, [for (var i = 1; i <= 7; i++) 'p$i.png']);
 
-    for (final name in ['p1.png', 'p3.png', 'p4.png']) {
+    for (final name in ['p1.png', 'p3.png', 'p4.png', 'p5.png', 'p6.png']) {
       service.finish(name);
     }
     await tester.pumpAndSettle();
-    service.finish('p5.png');
+    service.finish('p7.png');
+    service.finish('p8.png');
     await _expandComposer(tester);
     await tester.tap(find.byIcon(BuzzIcons.arrowUp));
     await tester.pumpAndSettle();
-    expect(service.started, hasLength(5), reason: 'no re-upload');
-    for (var i = 1; i < 5; i++) {
+    expect(service.started, hasLength(8), reason: 'no re-upload');
+    for (var i = 1; i < 8; i++) {
       expect(
         sent!.indexOf('/p$i.png'),
         lessThan(sent!.indexOf('/p${i + 1}.png')),

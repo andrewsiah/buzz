@@ -1221,11 +1221,17 @@ void main() {
       expect(utf8.encode(filename).length, lessThanOrEqualTo(255));
     });
 
-    test('runs at most two uploads at once, the relay\'s per-person cap', () async {
+    test('runs four uploads at once, fewer for a while after a 429', () async {
       var inFlight = 0;
       var maxInFlight = 0;
+      var busyLeft = 0;
+      var now = DateTime(2026, 11, 30);
       final releases = <Completer<void>>[];
       final client = http_testing.MockClient((request) async {
+        if (busyLeft > 0) {
+          busyLeft -= 1;
+          return http.Response('{"error":"busy"}', 429);
+        }
         inFlight += 1;
         maxInFlight = inFlight > maxInFlight ? inFlight : maxInFlight;
         final release = Completer<void>();
@@ -1249,27 +1255,52 @@ void main() {
         httpClient: client,
         pickGalleryVideo: () async => null,
         pickGalleryImage: () async => null,
+        now: () => now,
+        delay: (_) async {},
+      );
+      Future<BlobDescriptor> upload(int i) => service.uploadBytes(
+        Uint8List.fromList([..._pngBytes, i]),
+        mimeType: 'image/png',
       );
 
-      final uploads = [
-        for (var i = 0; i < 3; i++)
-          service.uploadBytes(
-            Uint8List.fromList([..._pngBytes, i]),
-            mimeType: 'image/png',
-          ),
-      ];
+      final uploads = [for (var i = 0; i < 5; i++) upload(i)];
       await pumpEventQueue();
-      expect(releases, hasLength(2));
-      releases.first.complete();
+      expect(releases, hasLength(4));
+      expect(maxInFlight, 4);
+      releases[0].complete();
       await pumpEventQueue();
-      expect(releases, hasLength(3));
-      for (final release in releases.skip(1)) {
-        release.complete();
+      expect(releases, hasLength(5));
+      for (final release in releases) {
+        if (!release.isCompleted) release.complete();
       }
-      final descriptors = await Future.wait(uploads);
+      await Future.wait(uploads);
 
-      expect(descriptors, hasLength(3));
-      expect(maxInFlight, 2);
+      // A relay with a lower cap refuses one of four: it waits its turn
+      // behind the three still running instead of failing.
+      busyLeft = 1;
+      final capped = [for (var i = 5; i < 9; i++) upload(i)];
+      await pumpEventQueue();
+      expect(releases, hasLength(8), reason: 'three run, one waits');
+      releases[5].complete();
+      await pumpEventQueue();
+      expect(releases, hasLength(9), reason: 'the refused one got its turn');
+
+      // The lower limit holds for the cooldown, then four run again.
+      final queued = upload(9);
+      await pumpEventQueue();
+      expect(releases, hasLength(9));
+      now = now.add(const Duration(minutes: 3));
+      final later = upload(10);
+      await pumpEventQueue();
+      expect(releases, hasLength(10), reason: 'full limit is back');
+      while (releases.any((release) => !release.isCompleted)) {
+        for (final release in releases) {
+          if (!release.isCompleted) release.complete();
+        }
+        await pumpEventQueue();
+      }
+      await Future.wait([...capped, queued, later]);
+      expect(maxInFlight, 4);
     });
 
     test('retries an upload the relay refuses as busy (429)', () async {
@@ -1280,7 +1311,10 @@ void main() {
         attempts += 1;
         authHeaders.add(request.headers['Authorization']);
         if (attempts < 3) {
-          return http.Response('{"error":"upload concurrency limit reached"}', 429);
+          return http.Response(
+            '{"error":"upload concurrency limit reached"}',
+            429,
+          );
         }
         return http.Response(
           jsonEncode({
@@ -1331,14 +1365,14 @@ void main() {
         service.uploadBytes(_pngBytes, mimeType: 'image/png'),
         throwsA(isA<Exception>()),
       );
-      expect(attempts, 4);
+      expect(attempts, 6);
 
       // The slot is released after a failure: the next upload still runs.
       await expectLater(
         service.uploadBytes(_pngBytes, mimeType: 'image/png'),
         throwsA(isA<Exception>()),
       );
-      expect(attempts, 8);
+      expect(attempts, 12);
     });
   });
 
