@@ -196,11 +196,11 @@ void main() {
     expect(find.widgetWithText(FilledButton, 'Wait'), findsOneWidget);
     expect(find.text('Add more context…'), findsOneWidget);
 
-    // Keep unread moves on too, leaving the thread unread.
+    // Keep unread moves on too, and still reads nothing.
     await tester.tap(find.widgetWithText(OutlinedButton, 'Keep unread'));
     await tester.pump();
     await tester.pump();
-    expect(reader.calls['readThread'], isNull);
+    expect(reader.calls.keys, ['markChannelRead']);
     expect(find.text("You're all caught up"), findsOneWidget);
   });
 }

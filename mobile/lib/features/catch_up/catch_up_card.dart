@@ -134,7 +134,7 @@ class CatchUpCard extends HookConsumerWidget {
   /// messages and the box is ready for more (Andrew, 2026-11-30: "keep
   /// showing the same card ... I'll just swipe"; for choice buttons "you
   /// should not move me on ... because you'll be able to add more context even
-  /// after answering"). Only a swipe, Mark as read or Read later moves on.
+  /// after answering"). Only a swipe, Mark as read or Keep unread moves on.
   /// Every card has one, Solo chats included (their replies go to the chat's
   /// agent).
   final bool canReply;
@@ -318,7 +318,7 @@ class CatchUpCard extends HookConsumerWidget {
                 ? 'Message $title'
                 : 'Message #${replyChannel.name}',
             // The card stays for more replies; only a swipe, Mark as read or
-            // Read later moves on.
+            // Keep unread moves on.
             onSent: () {},
             recipients: soloRecipients,
           );
