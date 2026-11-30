@@ -1,7 +1,9 @@
 // Replying from Catch-up without leaving the stack: a typed reply and a
-// spoken one go to the card's conversation or thread and bring up the next
-// card; X throws a recording away; an empty transcript sends nothing; a
-// failed send keeps the draft and the card.
+// spoken one go to the card's conversation or thread and keep the card up,
+// unread, with the box cleared for another (Andrew, 2026-11-30: "keep showing
+// the same card ... I'll just swipe"); only Mark as read or a swipe moves on.
+// X throws a recording away; an empty transcript sends nothing; a failed
+// send keeps the draft and the card.
 import 'dart:async';
 
 import 'package:buzz/features/catch_up/catch_up_page.dart';
@@ -135,15 +137,36 @@ void main() {
     expect(find.text('see you at 3'), findsOneWidget);
     expect(reader.calls, isEmpty);
 
-    // Typed: posts in the DM, reads the card, the next one comes up.
+    // Typed: posts in the DM; the card stays up and unread, the box clears.
     sendError = null;
     await tester.tap(sendButton);
     await tester.pump();
     expect(sent, [(channelId: 'alice', rootId: null, content: 'see you at 3')]);
+    expect(reader.calls, isEmpty);
+    expect(find.text('2 Left'), findsOneWidget);
+    expect(find.text('Direct message'), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(mic, findsOneWidget);
+
+    // A second reply on the same card: same DM, the card still stays.
+    await tester.enterText(field, 'and bring snacks');
+    await tester.pump();
+    await tester.tap(sendButton);
+    await tester.pump();
+    expect(sent, [
+      (channelId: 'alice', rootId: null, content: 'see you at 3'),
+      (channelId: 'alice', rootId: null, content: 'and bring snacks'),
+    ]);
+    expect(reader.calls, isEmpty);
+    expect(find.text('2 Left'), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+
+    // Only Mark as read moves on (and reads the DM).
+    await tester.tap(find.widgetWithText(FilledButton, 'Mark as read'));
+    await tester.pump();
     expect(reader.calls['markChannelRead'], ['alice']);
     expect(find.text('1 Left'), findsOneWidget);
     expect(find.text('New replies in a thread'), findsOneWidget);
-    expect(find.text('see you at 3'), findsNothing);
 
     // A hardware key typed into the reply is text, not Catch-up's Undo.
     await tester.tap(field);
@@ -174,11 +197,28 @@ void main() {
     expect(dictations[1].log, ['start', 'stop', 'dispose']);
     expect(heard, [('launch', 3244)]);
     expect(find.text("Didn't catch that"), findsOneWidget);
-    expect(sent, hasLength(1));
+    expect(sent, hasLength(2));
     expect(find.text('1 Left'), findsOneWidget);
 
     // Spoken: the transcript goes straight into the thread, no edit step,
-    // even when the card was marked read while it was being transcribed.
+    // and the card stays up unread.
+    transcript = 'looking now';
+    await tester.tap(mic);
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('catch-up-reply-mic-send')));
+    await tester.pump();
+    await tester.pump();
+    expect(sent.last, (
+      channelId: 'launch',
+      rootId: 'root1',
+      content: 'looking now',
+    ));
+    expect(reader.calls['readThread'], isNull);
+    expect(find.text('1 Left'), findsOneWidget);
+    expect(mic, findsOneWidget);
+
+    // A spoken reply still lands when the card was marked read while it
+    // was being transcribed.
     transcript = 'on it';
     gate = Completer();
     await tester.tap(mic);

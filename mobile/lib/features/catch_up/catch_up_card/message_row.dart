@@ -1,6 +1,6 @@
 part of '../catch_up_card.dart';
 
-class _MessageList extends ConsumerWidget {
+class _MessageList extends HookConsumerWidget {
   const _MessageList({
     required this.channelId,
     required this.viewer,
@@ -22,9 +22,39 @@ class _MessageList extends ConsumerWidget {
     final labelFor = ref.watch(catchUpAuthorLabelProvider(channelId));
     final profiles = ref.watch(catchUpProfilesProvider);
     final divider = rows.indexWhere((row) => row.id == dividerId);
+    final controller = useScrollController();
+    final newest = rows.lastOrNull;
+    final shownNewest = useRef(newest?.id);
+    // A reply sent from the card stays on it (2026-11-30), so the viewer's
+    // own new message scrolls into view. A list without a New line is
+    // reversed: its newest row is already in view.
+    useEffect(() {
+      final arrived = newest != null && newest.id != shownNewest.value;
+      shownNewest.value = newest?.id;
+      final mine =
+          viewer != null &&
+          newest != null &&
+          newest.pubkey.toLowerCase() == viewer!.toLowerCase();
+      if (arrived && mine && divider >= 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          if (!controller.hasClients) return;
+          await controller.animateTo(
+            controller.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOut,
+          );
+          // Lazily built rows can grow the extent while it scrolls.
+          if (controller.hasClients) {
+            controller.jumpTo(controller.position.maxScrollExtent);
+          }
+        });
+      }
+      return null;
+    }, [newest?.id]);
     // Start at the New line, else at the newest message.
     return ListView.builder(
       key: ValueKey('catch-up-rows-$channelId-$dividerId'),
+      controller: controller,
       reverse: divider < 0,
       padding: const EdgeInsets.symmetric(vertical: Grid.xxs),
       itemCount: rows.length,
