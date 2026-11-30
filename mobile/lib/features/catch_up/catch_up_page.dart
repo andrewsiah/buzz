@@ -263,9 +263,9 @@ class CatchUpPage extends HookConsumerWidget {
                       viewer: viewer,
                       onOpen: open,
                       onDecide: act,
-                      // A choice answer handles the card, like Mark as read.
-                      // A typed or spoken reply keeps it up for more.
-                      onReplied: () => decideCard(current, CatchUpAction.read),
+                      // Any reply (typed, spoken or a choice) keeps the card
+                      // up for more; only a swipe or a card button moves on.
+                      canReply: true,
                     ),
                   ),
                 ],

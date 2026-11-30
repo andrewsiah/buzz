@@ -109,7 +109,7 @@ class CatchUpCard extends HookConsumerWidget {
     required this.viewer,
     required this.onOpen,
     required this.onDecide,
-    this.onReplied,
+    this.canReply = false,
   });
 
   final Channel? channel;
@@ -129,19 +129,23 @@ class CatchUpCard extends HookConsumerWidget {
   onOpen;
   final ValueChanged<CatchUpAction> onDecide;
 
-  /// A choice button's answer landed: the card is handled. Typed and spoken
-  /// replies from the reply box don't call it: the card stays, shows them in
-  /// its messages and the box is ready for another (Andrew, 2026-11-30: "keep
-  /// showing the same card ... I'll just swipe"). Without it the card has no
-  /// reply box. Every other card has one, Solo chats included (their replies
-  /// go to the chat's agent).
-  final VoidCallback? onReplied;
+  /// The card has a reply box and its choice buttons answer. A reply, typed,
+  /// spoken or a choice tap, keeps the card up: it shows in the card's
+  /// messages and the box is ready for more (Andrew, 2026-11-30: "keep
+  /// showing the same card ... I'll just swipe"; for choice buttons "you
+  /// should not move me on ... because you'll be able to add more context even
+  /// after answering"). Only a swipe, Mark as read or Read later moves on.
+  /// Every card has one, Solo chats included (their replies go to the chat's
+  /// agent).
+  final bool canReply;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final opened = useState<String?>(null);
     final thread = rootId ?? opened.value;
     final dx = useState(0.0);
+    // A choice was answered on this card: the box invites more context.
+    final answered = useState(false);
     final title = catchUpTitle(channel, viewer);
     final evidence = ref.watch(catchUpEvidenceProvider)[channelId];
     final categories = <String>{
@@ -276,7 +280,6 @@ class CatchUpCard extends HookConsumerWidget {
     // The channel list can lag behind Catch-up's own evidence; either one
     // is enough to reply.
     final replyChannel = channel ?? evidence?.channel;
-    final replied = onReplied;
     // In the viewer's own Solo chat a reply @mentions its agent, as the
     // chat's composer does. A thread reply still lands in the thread when no
     // agent can be picked. Looked up against the app's container: a spoken
@@ -302,28 +305,31 @@ class CatchUpCard extends HookConsumerWidget {
             }
           }
         : null;
-    final Widget? replyBar = replyChannel == null || replied == null
+    final Widget? replyBar = replyChannel == null || !canReply
         ? null
         : CatchUpReplyBar(
             channel: replyChannel,
             rootId: thread,
-            hintText: thread != null
+            hintText: answered.value
+                ? 'Add more context…'
+                : thread != null
                 ? 'Reply in thread…'
                 : replyChannel.isDm
                 ? 'Message $title'
                 : 'Message #${replyChannel.name}',
-            // The card stays for more replies; only a swipe or a button
-            // moves on.
+            // The card stays for more replies; only a swipe, Mark as read or
+            // Read later moves on.
             onSent: () {},
             recipients: soloRecipients,
           );
 
     // A choice card's buttons answer like the reply box: in this card's
-    // thread (or conversation), @mentioning who asked, then the card is done
-    // and the next one comes up. Where there's no reply box, they only list.
+    // thread (or conversation), @mentioning who asked. The card stays, the
+    // picked button keeps its check and the box asks for more context. Where
+    // there's no reply box, they only list.
     final sendReply = ref.read(catchUpReplySenderProvider);
     final SnackChoiceSender? answerChoice =
-        replyBar == null || replyChannel == null || replied == null
+        replyBar == null || replyChannel == null
         ? null
         : ({
             required String option,
@@ -343,7 +349,7 @@ class CatchUpCard extends HookConsumerWidget {
                     ])
                   : [authorPubkey],
             );
-            replied();
+            if (context.mounted) answered.value = true;
           };
     final scopedBody = SnackChoiceScope(send: answerChoice, child: body);
 
