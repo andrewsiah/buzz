@@ -93,8 +93,8 @@ where
 
     // Idempotent: short-circuit only if BOTH sidecar and blob exist. If the
     // sidecar exists but the blob is missing, fall through to re-upload.
-    let sidecar_exists = storage.head(&meta_key).await?;
-    let blob_exists = storage.head(&key).await?;
+    let (sidecar_exists, blob_exists) =
+        tokio::try_join!(storage.head(&meta_key), storage.head(&key))?;
     if sidecar_exists && blob_exists {
         let meta = storage.get_sidecar(ctx, &sha256).await?;
         // A re-upload of known bytes is still a distinct upload *event*: no
@@ -131,30 +131,28 @@ where
     // Compute uploaded_at once — single source of truth for sidecar and response.
     let uploaded_at = chrono::Utc::now().timestamp();
 
-    // Store blob first, then metadata.
+    // Store the blob while metadata (thumbnails) is prepared; both finish
+    // before the sidecar, which is the serve gate, is written below.
     // On failure we intentionally do NOT delete the orphan blob — concurrent
     // uploads of the same hash could race and delete a blob that another
     // request is about to reference via its sidecar. Orphan blobs are
     // content-addressed and bounded by the upload size limit, so the storage
     // cost is negligible. A V2 background GC job can sweep blobs with no
     // matching sidecar after a grace period.
-    storage.put(&key, &body, &mime).await?;
-
-    let meta = match prepare_metadata(MetadataInput {
-        sha256: sha256.clone(),
-        ext: ext.clone(),
-        mime: mime.clone(),
-        body: body.clone(),
-        uploaded_at,
-    })
-    .await
-    {
-        Ok(meta) => meta,
-        Err(e) => {
-            tracing::warn!(sha256 = %sha256, error = %e, "metadata generation failed; orphan blob left for GC");
-            return Err(e);
-        }
+    let metadata = async {
+        prepare_metadata(MetadataInput {
+            sha256: sha256.clone(),
+            ext: ext.clone(),
+            mime: mime.clone(),
+            body: body.clone(),
+            uploaded_at,
+        })
+        .await
+        .inspect_err(|e| {
+            tracing::warn!(sha256 = %sha256, error = %e, "metadata generation failed; any stored blob is left for GC");
+        })
     };
+    let ((), meta) = tokio::try_join!(storage.put(&key, &body, &mime), metadata)?;
 
     // The moderation record precedes the sidecar publish gate. If this write
     // fails, the blob and any thumbnail remain orphaned but the media cannot be
@@ -428,8 +426,8 @@ pub async fn process_video_upload(
     let meta_key = MediaStorage::ctx_sidecar_key(ctx, &sha256_hex);
 
     // --- 5. Idempotency check ---
-    let sidecar_exists = storage.head(&meta_key).await?;
-    let blob_exists = storage.head(&key).await?;
+    let (sidecar_exists, blob_exists) =
+        tokio::try_join!(storage.head(&meta_key), storage.head(&key))?;
     if sidecar_exists && blob_exists {
         let meta = storage.get_sidecar(ctx, &sha256_hex).await?;
         // Re-upload of known bytes: still a distinct upload event — see the
@@ -552,9 +550,15 @@ pub async fn store_image_thumbnails(
     .await
     .map_err(|_| MediaError::Internal)??;
 
-    for (thumb, bytes) in THUMBS.into_iter().zip(thumbs.into_iter().flatten()) {
-        storage.put(&thumb.key(sha256), &bytes, thumb.mime).await?;
-    }
+    futures_util::future::try_join_all(
+        THUMBS
+            .into_iter()
+            .zip(thumbs.into_iter().flatten())
+            .map(|(thumb, bytes)| async move {
+                storage.put(&thumb.key(sha256), &bytes, thumb.mime).await
+            }),
+    )
+    .await?;
 
     Ok(meta)
 }
