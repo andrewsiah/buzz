@@ -1,7 +1,7 @@
 /// Replying from a Catch-up card without leaving the stack: a reply box at
 /// the bottom of the card and a round mic that records, transcribes and
 /// sends straight away. The card stays up after a reply, ready for another;
-/// only a swipe or a card button moves on.
+/// only a swipe, Mark as read or Keep unread moves on.
 library;
 
 import 'dart:async';

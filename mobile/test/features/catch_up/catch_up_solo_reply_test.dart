@@ -182,7 +182,7 @@ void main() {
           viewer: viewer,
           onOpen: (_, _, _) {},
           onDecide: (_) {},
-          onReplied: () {},
+          canReply: true,
         ),
       ),
     );
@@ -235,7 +235,7 @@ void main() {
           viewer: viewer,
           onOpen: (_, _, _) {},
           onDecide: (_) {},
-          onReplied: () {},
+          canReply: true,
         ),
       ),
     );
@@ -268,7 +268,7 @@ void main() {
           viewer: viewer,
           onOpen: (_, _, _) {},
           onDecide: (_) {},
-          onReplied: () {},
+          canReply: true,
         ),
       ),
     );
@@ -305,7 +305,7 @@ void main() {
           viewer: viewer,
           onOpen: (_, _, _) {},
           onDecide: (_) {},
-          onReplied: () {},
+          canReply: true,
         ),
       ),
     );
