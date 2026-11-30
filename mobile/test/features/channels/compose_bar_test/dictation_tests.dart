@@ -7,8 +7,13 @@ class _FakeVoiceDictation implements VoiceDictation {
   final log = <String>[];
   final _levels = StreamController<double>.broadcast();
 
+  final _audio = StreamController<Uint8List>();
+
   @override
   Stream<double> get levels => _levels.stream;
+
+  @override
+  Stream<Uint8List> get audio => _audio.stream;
 
   @override
   Future<void> start() async {
@@ -18,9 +23,10 @@ class _FakeVoiceDictation implements VoiceDictation {
   }
 
   @override
-  Future<Uint8List> stop() async {
+  Future<void> stop() async {
     log.add('stop');
-    return silentWav(const Duration(milliseconds: 100));
+    _audio.add(tonePcm(const Duration(milliseconds: 100)));
+    await _audio.close();
   }
 
   @override
@@ -30,6 +36,7 @@ class _FakeVoiceDictation implements VoiceDictation {
   Future<void> dispose() async {
     log.add('dispose');
     await _levels.close();
+    if (!_audio.isClosed) await _audio.close();
   }
 }
 
@@ -39,9 +46,17 @@ void dictationTests() {
   ) async {
     final sent = <String>[];
     final dictations = <_FakeVoiceDictation>[];
-    final heard = <String>['hello there', 'ship it', '', 'never', 'kept'];
+    final heard = <String>[
+      'hello there',
+      'ship it',
+      '',
+      'never',
+      'kept',
+      'kept through a drop',
+    ];
     final transcribed = <String>[];
     var denyNext = false;
+    var offline = false;
     Completer<void>? hold;
 
     Widget composer({String? threadHeadId}) => _buildComposeBar(
@@ -58,6 +73,7 @@ void dictationTests() {
         voiceTranscriberProvider.overrideWithValue((channelId, wav) async {
           if (hold != null) await hold.future;
           transcribed.add(channelId);
+          if (offline) throw Exception('offline');
           return heard.removeAt(0);
         }),
       ],
@@ -179,6 +195,46 @@ void dictationTests() {
       findsOneWidget,
     );
     expect(mic, findsOneWidget);
+    denyNext = false;
+
+    // Snack can't be reached, even after retries: the recording is kept
+    // (not thrown away), and Retry turns it into text once Snack answers.
+    // Cancel from there throws it away and clears the message.
+    const keptMessage =
+        "Couldn't reach Snack. Your recording is kept — tap Retry.";
+    offline = true;
+    await tester.tap(mic);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Stop and send'));
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(find.text(keptMessage), findsOneWidget);
+    await tester.tap(find.byTooltip('Cancel voice typing'));
+    await tester.pumpAndSettle();
+    expect(find.text(keptMessage), findsNothing);
+    expect(dictations.last.log, ['start', 'stop', 'dispose']);
+    expect(mic, findsOneWidget);
+
+    await tester.tap(mic);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Stop and send'));
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(find.text(keptMessage), findsOneWidget);
+    expect(dictations.last.log, ['start', 'stop']);
+    expect(sent, hasLength(3));
+    final retry = find.byKey(const ValueKey('composer-dictation-retry'));
+    expect(
+      tester.widget<TextButton>(retry).focusNode!.hasFocus,
+      isTrue,
+      reason: 'Retry takes focus',
+    );
+    offline = false;
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(sent.last, 'kept through a drop');
+    expect(dictations.last.log, ['start', 'stop', 'dispose']);
+    expect(mic, findsOneWidget);
   });
 
   testWidgets('like ChatGPT: Send plus a mic once there is text or a photo, '
@@ -277,7 +333,10 @@ void dictationTests() {
     await tester.tap(send);
     await tester.pumpAndSettle();
     expect(sent.single.content, startsWith('photo note'));
-    expect(sent.single.content, contains('https://relay.example/media/test.png'));
+    expect(
+      sent.single.content,
+      contains('https://relay.example/media/test.png'),
+    );
     expect(sent.single.media, hasLength(1));
 
     // Sent: back to just the mic.

@@ -4,7 +4,7 @@ part of '../compose_bar.dart';
 // Send goes; with text or an attachment the mic sits just left of Send. Tapping it listens (X cancels, Stop types the words into the
 // box, Send stops and sends them); Snack Cloud turns the speech into text.
 
-enum _DictationStage { idle, starting, listening, transcribing }
+enum _DictationStage { idle, starting, listening, transcribing, failed }
 
 class _ComposerDictation {
   const _ComposerDictation({required this.start, required this.strip});
@@ -31,9 +31,13 @@ _ComposerDictation _useComposerDictation({
   required bool enabled,
 }) {
   final stage = useState(_DictationStage.idle);
-  final session = useRef<VoiceDictation?>(null);
+  final session = useRef<DictationSession?>(null);
   // The conversation the recording belongs to.
   final sessionDraft = useRef<String?>(null);
+  // Whether the failed take was meant to be sent (Retry keeps the choice).
+  final sendAfter = useRef(false);
+  // Why the take failed, shown in the strip next to Retry.
+  final failure = useState<String?>(null);
   final limit = useRef<Timer?>(null);
   final latest = useRef((send: send, expand: expand))
     ..value = (send: send, expand: expand);
@@ -51,33 +55,25 @@ _ComposerDictation _useComposerDictation({
   void reset() {
     release();
     stage.value = _DictationStage.idle;
+    failure.value = null;
   }
 
   // A conversation switch or unmount throws an unfinished recording away.
   useEffect(() => release, [draftKey]);
 
-  Future<void> finish({required bool andSend}) async {
-    final current = session.value;
-    if (current == null || stage.value != _DictationStage.listening) return;
-    limit.value?.cancel();
-    stage.value = _DictationStage.transcribing;
+  Future<void> land(DictationSession current, Future<String> words) async {
     String said;
     try {
-      final wav = await current.stop();
-      if (wav.length > voiceDictationMaxBytes) {
-        throw const SnackAccountException(
-          'That was too long. Keep it under a minute.',
-        );
-      }
-      said = (await ref.read(voiceTranscriberProvider)(channelId, wav)).trim();
+      said = (await words).trim();
     } catch (error) {
       if (!identical(session.value, current)) return; // cancelled meanwhile
-      reset();
-      uploadError.value = switch (error) {
-        SnackSignedOut() => 'Sign in to Snack to talk a message, or type it.',
-        SnackAccountException(:final message) => message,
-        _ => "Couldn't turn that into text. Try again, or type instead.",
-      };
+      if (error is RollingTranscriptionCancelled) return;
+      // Nothing is lost: the strip offers Retry for the pieces that failed.
+      stage.value = _DictationStage.failed;
+      failure.value = voiceDictationFailedMessage(
+        error,
+        signedOut: 'Sign in to Snack to talk a message, or type it.',
+      );
       return;
     }
     if (!identical(session.value, current)) return; // cancelled meanwhile
@@ -94,11 +90,28 @@ _ComposerDictation _useComposerDictation({
       text: joined,
       selection: TextSelection.collapsed(offset: joined.length),
     );
-    if (andSend) {
+    if (sendAfter.value) {
       await latest.value.send();
     } else {
       latest.value.expand();
     }
+  }
+
+  Future<void> finish({required bool andSend}) async {
+    final current = session.value;
+    if (current == null || stage.value != _DictationStage.listening) return;
+    limit.value?.cancel();
+    sendAfter.value = andSend;
+    stage.value = _DictationStage.transcribing;
+    await land(current, current.stop());
+  }
+
+  Future<void> retry() async {
+    final current = session.value;
+    if (current == null || stage.value != _DictationStage.failed) return;
+    failure.value = null;
+    stage.value = _DictationStage.transcribing;
+    await land(current, current.retry());
   }
 
   Future<void> start() async {
@@ -110,7 +123,12 @@ _ComposerDictation _useComposerDictation({
     uploadError.value = null;
     attachmentSurface.value = _AttachmentSurface.closed;
     _dismissComposerKeyboard(focusNode);
-    final current = ref.read(voiceDictationFactoryProvider)();
+    final transcribe = ref.read(voiceTranscriberProvider);
+    final current = DictationSession(
+      dictation: ref.read(voiceDictationFactoryProvider)(),
+      transcribe: (wav) => transcribe(channelId, wav),
+      keepAwake: ref.read(keepAwakeProvider),
+    );
     session.value = current;
     sessionDraft.value = draftKey;
     stage.value = _DictationStage.starting;
@@ -134,12 +152,13 @@ _ComposerDictation _useComposerDictation({
 
   // Leaving the app while the mic is open throws the recording away, so a
   // pocketed phone never sends what it overheard. Words already on their way
-  // to text still land.
+  // to text still land, and a failed take waits for Retry.
   useOnAppLifecycleStateChange((_, state) {
     if (state != AppLifecycleState.resumed &&
         state != AppLifecycleState.inactive &&
         session.value != null &&
-        stage.value != _DictationStage.transcribing) {
+        (stage.value == _DictationStage.starting ||
+            stage.value == _DictationStage.listening)) {
       reset();
     }
   });
@@ -156,10 +175,12 @@ _ComposerDictation _useComposerDictation({
         ? null
         : _DictationStrip(
             stage: current,
-            dictation: session.value!,
+            session: session.value!,
+            failure: failure.value,
             onCancel: reset,
             onStop: () => unawaited(finish(andSend: false)),
             onSend: () => unawaited(finish(andSend: true)),
+            onRetry: () => unawaited(retry()),
           ),
   );
 }
@@ -168,28 +189,39 @@ _ComposerDictation _useComposerDictation({
 class _DictationStrip extends HookWidget {
   const _DictationStrip({
     required this.stage,
-    required this.dictation,
+    required this.session,
+    required this.failure,
     required this.onCancel,
     required this.onStop,
     required this.onSend,
+    required this.onRetry,
   });
 
   final _DictationStage stage;
-  final VoiceDictation dictation;
+  final DictationSession session;
+  final String? failure;
   final VoidCallback onCancel;
   final VoidCallback onStop;
   final VoidCallback onSend;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
     final shown = useState<List<double>>(const []);
     useEffect(() {
-      final subscription = dictation.levels.listen((level) {
+      final subscription = session.levels.listen((level) {
         final next = [...shown.value, level];
         shown.value = next.length > 48 ? next.sublist(next.length - 48) : next;
       });
       return subscription.cancel;
-    }, [dictation]);
+    }, [session]);
+    final progress = useValueListenable(session.progress);
+    // A failed take: Retry is the next thing to do.
+    final retryFocus = useFocusNode(debugLabel: 'composer-dictation-retry');
+    useEffect(() {
+      if (stage == _DictationStage.failed) retryFocus.requestFocus();
+      return null;
+    }, [stage]);
     final colors = context.colors;
     final listening = stage == _DictationStage.listening;
     return Row(
@@ -201,31 +233,64 @@ class _DictationStrip extends HookWidget {
           icon: const Icon(BuzzIcons.x, size: 20),
           onPressed: onCancel,
         ),
-        Expanded(
-          child: Semantics(
-            container: true,
-            liveRegion: true,
-            label: switch (stage) {
-              _DictationStage.starting => 'Waiting for the microphone',
-              _DictationStage.transcribing => 'Turning speech into text',
-              _ => 'Listening',
-            },
-            child: SizedBox(
-              height: 32,
-              child: CustomPaint(
-                painter: DictationLevelsPainter(shown.value, colors.primary),
+        if (stage == _DictationStage.failed)
+          Expanded(
+            child: Semantics(
+              container: true,
+              liveRegion: true,
+              child: Text(
+                failure ?? "Couldn't turn that into text.",
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: context.textTheme.bodySmall?.copyWith(
+                  color: colors.error,
+                ),
+              ),
+            ),
+          )
+        else
+          Expanded(
+            child: Semantics(
+              container: true,
+              liveRegion: true,
+              label: switch (stage) {
+                _DictationStage.starting => 'Waiting for the microphone',
+                _DictationStage.transcribing =>
+                  progress.total > 1
+                      ? 'Turning speech into text, '
+                            '${math.min(progress.done + 1, progress.total)} '
+                            'of ${progress.total}'
+                      : 'Turning speech into text',
+                _ => 'Listening',
+              },
+              child: SizedBox(
+                height: 32,
+                child: CustomPaint(
+                  painter: DictationLevelsPainter(shown.value, colors.primary),
+                ),
               ),
             ),
           ),
-        ),
         const SizedBox(width: Grid.half),
         if (stage == _DictationStage.transcribing)
-          const SizedBox.square(
+          SizedBox.square(
             dimension: 36,
             child: Padding(
-              padding: EdgeInsets.all(Grid.xxs),
-              child: CircularProgressIndicator(strokeWidth: 2),
+              padding: const EdgeInsets.all(Grid.xxs),
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                value: progress.total > 1
+                    ? progress.done / progress.total
+                    : null,
+              ),
             ),
+          )
+        else if (stage == _DictationStage.failed)
+          TextButton(
+            key: const ValueKey('composer-dictation-retry'),
+            focusNode: retryFocus,
+            onPressed: onRetry,
+            child: const Text('Retry'),
           )
         else ...[
           IconButton(

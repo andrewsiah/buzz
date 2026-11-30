@@ -33,6 +33,7 @@ import os.log
   private var communityKeyboardChannel: FlutterMethodChannel?
   private var communityKeyboardObserver: NSObjectProtocol?
   private var hapticsChannel: FlutterMethodChannel?
+  private var keepAwakeChannel: FlutterMethodChannel?
   private var outboxBackgroundTask: OutboxBackgroundTask?
   private var appGroupChannel: FlutterMethodChannel?
   private var shareSuggestions: ShareSuggestions?
@@ -182,6 +183,22 @@ import os.log
       generator.prepare()
       generator.notificationOccurred(call.method == "error" ? .error : .success)
       result(nil)
+    }
+    // Voice typing keeps the screen on while the mic is open: auto-lock would
+    // background the app, which throws the recording away.
+    keepAwakeChannel = FlutterMethodChannel(
+      name: "buzz/keep_awake",
+      binaryMessenger: messenger
+    )
+    keepAwakeChannel?.setMethodCallHandler { call, result in
+      guard call.method == "set", let on = call.arguments as? Bool else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      DispatchQueue.main.async {
+        UIApplication.shared.isIdleTimerDisabled = on
+        result(nil)
+      }
     }
     qrScannerChannel = FlutterMethodChannel(
       name: "buzz/qr_scanner",
