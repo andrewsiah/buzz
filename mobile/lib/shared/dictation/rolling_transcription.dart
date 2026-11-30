@@ -258,8 +258,10 @@ class RollingTranscription {
     _active++;
     Object? failure;
     String text = '';
+    final wav = piece.wav;
     try {
-      text = await transcribe(piece.wav!).timeout(requestTimeout);
+      if (wav == null) throw StateError('piece already done');
+      text = await transcribe(wav).timeout(requestTimeout);
     } catch (error) {
       failure = error;
     }
@@ -277,6 +279,13 @@ class RollingTranscription {
       return;
     }
     _active--;
+    if (piece.state == _PieceState.done) {
+      // An older round's request already landed this piece (it was given
+      // up on, then retried); this answer, good or bad, changes nothing.
+      _report();
+      _pump();
+      return;
+    }
     if (failure == null) {
       piece
         ..text = text

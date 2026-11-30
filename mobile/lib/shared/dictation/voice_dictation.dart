@@ -102,6 +102,8 @@ class DictationSession {
   final _audioDone = Completer<void>();
   bool _awake = false;
   bool _ended = false;
+  bool _stopping = false;
+  Future<void>? _opening;
 
   Stream<double> get levels => dictation.levels;
 
@@ -116,8 +118,12 @@ class DictationSession {
         if (!_audioDone.isCompleted) _audioDone.complete();
       },
     );
-    await dictation.start();
-    if (_ended) return;
+    final opening = dictation.start();
+    _opening = opening;
+    await opening;
+    // Stopped (or thrown away) while the mic was still opening: don't keep
+    // the screen awake for a take that already ended.
+    if (_ended || _stopping) return;
     _awake = true;
     unawaited(_keepAwake.set(true));
   }
@@ -126,7 +132,13 @@ class DictationSession {
   /// [RollingTranscriptionFailed] (the audio is kept: call [retry]) or
   /// [RollingTranscriptionCancelled].
   Future<String> stop() async {
+    _stopping = true;
     _sleep();
+    // A Send tapped while the mic is still opening must stop it after it
+    // opens, or the recorder would start afterwards and never stop.
+    try {
+      await _opening;
+    } catch (_) {}
     await dictation.stop();
     // The last chunk can trail the stop; don't hang if the stream never closes.
     await _audioDone.future.timeout(

@@ -238,6 +238,64 @@ void main() {
     });
   });
 
+  test('a late answer after a give-up, then a failed retry, loses nothing', () {
+    fakeAsync((async) {
+      // First round's requests hang past the budget; Retry's requests fail;
+      // then the first round's answers arrive late. (Review, 2026-11-30:
+      // this used to leave pieces failed with no audio, forever.)
+      final late = <Completer<String>>[];
+      var round = 1;
+      final rolling = RollingTranscription(
+        transcribe: (wav) {
+          if (round == 1) {
+            final c = Completer<String>();
+            late.add(c);
+            return c.future;
+          }
+          if (round == 2) return Future.error(Exception('offline'));
+          return Future.value('done');
+        },
+      );
+      _talk(async, rolling, _speech(const Duration(seconds: 30)));
+      Object? failed;
+      rolling.finish().then<void>((_) {}, onError: (Object e) => failed = e);
+      async.elapse(const Duration(seconds: 91));
+      expect(failed, isA<RollingTranscriptionFailed>());
+      final pieces = rolling.progress.value.total;
+      round = 2;
+      String? text;
+      Object? again;
+      rolling.retry().then<void>(
+        (t) {
+          text = t;
+        },
+        onError: (Object e) {
+          again = e;
+        },
+      );
+      async.flushMicrotasks();
+      for (final c in late) {
+        c.complete('done');
+      }
+      async.elapse(const Duration(seconds: 120));
+      round = 3;
+      if (text == null) {
+        again = null;
+        rolling.retry().then<void>(
+          (t) {
+            text = t;
+          },
+          onError: (Object e) {
+            again = e;
+          },
+        );
+        async.elapse(const Duration(seconds: 30));
+      }
+      expect(again, isNull);
+      expect(text, List.filled(pieces, 'done').join(' '));
+    });
+  });
+
   test('an error retrying cannot fix (signed out) stops at once', () {
     fakeAsync((async) {
       var calls = 0;
