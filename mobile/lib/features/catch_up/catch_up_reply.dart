@@ -11,7 +11,6 @@ import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../shared/dictation/voice_dictation.dart';
-import '../../shared/snack/snack_account.dart';
 import '../../shared/theme/buzz_icons.dart';
 import '../../shared/theme/theme.dart';
 import '../../shared/widgets/feedback_snackbar.dart';
@@ -60,12 +59,13 @@ final catchUpReplySenderProvider = Provider<CatchUpReplySender>((ref) {
           );
 });
 
-enum _Mode { idle, recording, transcribing, sending }
+enum _Mode { idle, recording, transcribing, failed, sending }
 
 /// The reply box at the bottom of a Catch-up card. Typing shows a send
-/// button; empty, a round mic. The mic records until the send button (or a
-/// minute), then transcribes and sends with no edit step; X throws the
-/// recording away. A reply that lands calls [onSent].
+/// button; empty, a round mic. The mic records until the send button (as
+/// long as the person talks), then transcribes and sends with no edit step;
+/// X throws the recording away. If Snack can't be reached the recording is
+/// kept for Retry. A reply that lands calls [onSent].
 class CatchUpReplyBar extends HookConsumerWidget {
   const CatchUpReplyBar({
     super.key,
@@ -93,10 +93,18 @@ class CatchUpReplyBar extends HookConsumerWidget {
     useListenable(controller);
     final mode = useState(_Mode.idle);
     final levels = useState<List<double>>(const []);
-    final dictation = useRef<VoiceDictation?>(null);
+    final dictation = useRef<DictationSession?>(null);
+    final progress = useState<({int done, int total})>((done: 0, total: 0));
     final levelSub = useRef<StreamSubscription<double>?>(null);
     final limit = useRef<Timer?>(null);
     final mounted = useRef(true);
+    // Words on their way to text: they still land after the card leaves.
+    final landing = useRef(false);
+    final retryFocus = useFocusNode(debugLabel: 'catch-up-reply-retry');
+    useEffect(() {
+      if (mode.value == _Mode.failed) retryFocus.requestFocus();
+      return null;
+    }, [mode.value]);
 
     Future<void> release() async {
       limit.value?.cancel();
@@ -111,7 +119,7 @@ class CatchUpReplyBar extends HookConsumerWidget {
     useEffect(
       () => () {
         mounted.value = false;
-        unawaited(release());
+        if (!landing.value) unawaited(release());
       },
       const [],
     );
@@ -122,6 +130,7 @@ class CatchUpReplyBar extends HookConsumerWidget {
     final sendReply = ref.read(catchUpReplySenderProvider);
     final transcribe = ref.read(voiceTranscriberProvider);
     final makeDictation = ref.read(voiceDictationFactoryProvider);
+    final keepAwake = ref.read(keepAwakeProvider);
 
     // The newest outcome replaces an older toast rather than queueing.
     void toast(String message) => messenger
@@ -161,40 +170,74 @@ class CatchUpReplyBar extends HookConsumerWidget {
       if (await deliver(text) && mounted.value) controller.clear();
     }
 
+    Future<void> land(DictationSession current, Future<String> words) async {
+      void onProgress() {
+        if (mounted.value) progress.value = current.progress.value;
+      }
+
+      current.progress.addListener(onProgress);
+      landing.value = true;
+      String text;
+      try {
+        text = (await words).trim();
+      } catch (error) {
+        landing.value = false;
+        if (!mounted.value) {
+          // The card left meanwhile: nobody can tap Retry, so let go.
+          await release();
+          return;
+        }
+        if (!identical(dictation.value, current)) return; // discarded
+        if (error is RollingTranscriptionCancelled) return;
+        // Nothing is lost: Retry sends the pieces that failed again.
+        setMode(_Mode.failed);
+        toast(
+          voiceDictationFailedMessage(
+            error,
+            signedOut: 'Sign in to Snack to talk a reply, or type it.',
+          ),
+        );
+        return;
+      } finally {
+        current.progress.removeListener(onProgress);
+      }
+      landing.value = false;
+      if (!identical(dictation.value, current)) return; // discarded
+      final released = release();
+      if (text.isEmpty) {
+        setMode(_Mode.idle);
+        toast("Didn't catch that");
+      } else {
+        await deliver(text);
+      }
+      await released;
+    }
+
     Future<void> finishRecording() async {
       final current = dictation.value;
       if (current == null || mode.value != _Mode.recording) return;
       limit.value?.cancel();
       setMode(_Mode.transcribing);
-      String text;
-      try {
-        final wav = await current.stop();
-        if (wav.length > voiceDictationMaxBytes) {
-          throw const SnackAccountException(
-            'That was too long. Keep a spoken reply under a minute.',
-          );
-        }
-        text = (await transcribe(channel.id, wav)).trim();
-      } catch (error) {
-        await release();
-        setMode(_Mode.idle);
-        toast(_transcribeFailed(error));
-        return;
-      }
-      await release();
-      if (text.isEmpty) {
-        setMode(_Mode.idle);
-        toast("Didn't catch that");
-        return;
-      }
-      await deliver(text);
+      await land(current, current.stop());
+    }
+
+    Future<void> retryRecording() async {
+      final current = dictation.value;
+      if (current == null || mode.value != _Mode.failed) return;
+      setMode(_Mode.transcribing);
+      await land(current, current.retry());
     }
 
     Future<void> startRecording() async {
       if (mode.value != _Mode.idle) return;
       FocusScope.of(context).unfocus();
-      final current = makeDictation();
+      final current = DictationSession(
+        dictation: makeDictation(),
+        transcribe: (wav) => transcribe(channel.id, wav),
+        keepAwake: keepAwake,
+      );
       dictation.value = current;
+      progress.value = (done: 0, total: 0);
       levels.value = const [];
       setMode(_Mode.recording);
       try {
@@ -225,21 +268,24 @@ class CatchUpReplyBar extends HookConsumerWidget {
 
     Future<void> discard() async {
       final current = dictation.value;
-      if (current == null || mode.value != _Mode.recording) return;
-      limit.value?.cancel();
-      try {
-        await current.cancel();
-      } catch (_) {}
-      await release();
+      if (current == null ||
+          (mode.value != _Mode.recording && mode.value != _Mode.failed)) {
+        return;
+      }
+      // From a failed take, the "kept" message goes with the recording.
+      if (mode.value == _Mode.failed) messenger?.hideCurrentSnackBar();
+      final released = release();
       if (mounted.value) levels.value = const [];
       setMode(_Mode.idle);
+      await released;
     }
 
     // Leaving the app while recording throws the recording away, so a
     // pocketed phone never sends what it overheard.
     useOnAppLifecycleStateChange((_, state) {
       if (state != AppLifecycleState.resumed &&
-          state != AppLifecycleState.inactive) {
+          state != AppLifecycleState.inactive &&
+          mode.value == _Mode.recording) {
         unawaited(discard());
       }
     });
@@ -250,7 +296,29 @@ class CatchUpReplyBar extends HookConsumerWidget {
     final colors = context.colors;
 
     final Widget field;
-    if (mode.value == _Mode.recording) {
+    if (mode.value == _Mode.failed) {
+      field = Row(
+        children: [
+          IconButton(
+            key: const ValueKey('catch-up-reply-discard'),
+            tooltip: 'Discard recording',
+            icon: const Icon(BuzzIcons.x, size: 20),
+            onPressed: () => unawaited(discard()),
+          ),
+          Expanded(
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                'Recording kept',
+                style: context.textTheme.bodyMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    } else if (mode.value == _Mode.recording) {
       field = Row(
         children: [
           IconButton(
@@ -287,7 +355,12 @@ class CatchUpReplyBar extends HookConsumerWidget {
             Semantics(
               liveRegion: true,
               child: Text(
-                mode.value == _Mode.transcribing ? 'Transcribing…' : 'Sending…',
+                mode.value != _Mode.transcribing
+                    ? 'Sending…'
+                    : progress.value.total > 1
+                    ? 'Transcribing… '
+                          '${progress.value.done} of ${progress.value.total}'
+                    : 'Transcribing…',
                 style: context.textTheme.bodyMedium?.copyWith(
                   color: colors.onSurfaceVariant,
                 ),
@@ -321,7 +394,15 @@ class CatchUpReplyBar extends HookConsumerWidget {
     }
 
     final Widget action;
-    if (mode.value == _Mode.recording) {
+    if (mode.value == _Mode.failed) {
+      action = IconButton.filled(
+        key: const ValueKey('catch-up-reply-retry'),
+        tooltip: 'Retry voice reply',
+        focusNode: retryFocus,
+        icon: const Icon(BuzzIcons.arrowUp, size: 20),
+        onPressed: () => unawaited(retryRecording()),
+      );
+    } else if (mode.value == _Mode.recording) {
       action = IconButton.filled(
         key: const ValueKey('catch-up-reply-mic-send'),
         tooltip: 'Send voice reply',
@@ -378,9 +459,3 @@ String _notSent(Object error) {
   final text = error is StateError ? error.message : '';
   return text.isNotEmpty ? 'Not sent. $text' : 'Not sent. Try again.';
 }
-
-String _transcribeFailed(Object error) => switch (error) {
-  SnackSignedOut() => 'Sign in to Snack to talk a reply, or type it.',
-  SnackAccountException(:final message) => message,
-  _ => "Couldn't turn that into text. Try again, or type.",
-};

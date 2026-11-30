@@ -29,8 +29,13 @@ class FakeDictation implements VoiceDictation {
   final log = <String>[];
   final _levels = StreamController<double>.broadcast();
 
+  final _audio = StreamController<Uint8List>();
+
   @override
   Stream<double> get levels => _levels.stream;
+
+  @override
+  Stream<Uint8List> get audio => _audio.stream;
 
   @override
   Future<void> start() async {
@@ -39,9 +44,10 @@ class FakeDictation implements VoiceDictation {
   }
 
   @override
-  Future<Uint8List> stop() async {
+  Future<void> stop() async {
     log.add('stop');
-    return silentWav(const Duration(milliseconds: 100));
+    _audio.add(tonePcm(const Duration(milliseconds: 100)));
+    await _audio.close();
   }
 
   @override
@@ -51,6 +57,7 @@ class FakeDictation implements VoiceDictation {
   Future<void> dispose() async {
     log.add('dispose');
     await _levels.close();
+    if (!_audio.isClosed) await _audio.close();
   }
 }
 
@@ -62,6 +69,7 @@ void main() {
     final dictations = <FakeDictation>[];
     var transcript = '';
     Completer<void>? gate;
+    var offline = false;
     final heard = <(String, int)>[];
     await tester.pumpWidget(
       WidgetHelpers.testable(
@@ -106,6 +114,7 @@ void main() {
           }),
           voiceTranscriberProvider.overrideWithValue((channelId, wav) async {
             heard.add((channelId, wav.length));
+            if (offline) throw Exception('offline');
             await gate?.future;
             return transcript;
           }),
@@ -184,7 +193,7 @@ void main() {
     semantics.dispose();
     await tester.tap(find.byKey(const ValueKey('catch-up-reply-discard')));
     await tester.pump();
-    expect(dictations.single.log, ['start', 'cancel', 'dispose']);
+    expect(dictations.single.log, ['start', 'dispose']);
     expect(heard, isEmpty);
     expect(mic, findsOneWidget);
 
@@ -217,13 +226,41 @@ void main() {
     expect(find.text('1 Left'), findsOneWidget);
     expect(mic, findsOneWidget);
 
-    // A spoken reply still lands when the card was marked read while it
-    // was being transcribed.
-    transcript = 'on it';
-    gate = Completer();
+    final sentBefore = sent.length;
+
+    // Snack can't be reached, even after retries: the recording is kept
+    // and nothing is sent until Retry gets through.
+    offline = true;
     await tester.tap(mic);
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('catch-up-reply-mic-send')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Recording kept'), findsOneWidget);
+    expect(
+      find.text("Couldn't reach Snack. Your recording is kept — tap Retry."),
+      findsOneWidget,
+    );
+    expect(sent, hasLength(sentBefore));
+    expect(dictations[3].log, ['start', 'stop']);
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(const ValueKey('catch-up-reply-retry')),
+          )
+          .focusNode!
+          .hasFocus,
+      isTrue,
+      reason: 'Retry takes focus',
+    );
+
+    // Spoken: the transcript goes straight into the thread, no edit step,
+    // even when the card was marked read while it was being transcribed.
+    offline = false;
+    transcript = 'on it';
+    gate = Completer();
+    await tester.tap(find.byKey(const ValueKey('catch-up-reply-retry')));
     await tester.pump();
     expect(find.text('Transcribing…'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Mark as read'));

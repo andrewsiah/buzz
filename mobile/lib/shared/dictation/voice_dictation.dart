@@ -1,42 +1,46 @@
-/// Talking instead of typing: records a short 16 kHz mono WAV (as Snack web
-/// records) and turns it into text with Snack Cloud's speech to text. Used by
-/// the chat composer's mic and the Catch-up reply box.
+/// Talking instead of typing: records 16 kHz mono PCM (as Snack web records)
+/// and turns it into text with Snack Cloud's speech to text, a piece at a
+/// time while the person talks (see rolling_transcription.dart), so there is
+/// no length limit short of [voiceDictationMaxDuration]. Used by the chat
+/// composer's mic and the Catch-up reply box.
 library;
 
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../snack/snack_account.dart';
+import 'rolling_transcription.dart';
 
-/// Longest spoken message. Snack Cloud takes about 3 MB of base64 WAV, and
-/// 16 kHz mono 16-bit is ~43 kB/s once encoded, so a minute fits.
-const voiceDictationMaxDuration = Duration(seconds: 60);
+export 'rolling_transcription.dart'
+    show RollingTranscriptionCancelled, RollingTranscriptionFailed;
 
-/// The most WAV sent for one message (base64 then stays under Snack Cloud's
-/// 3 MB body), in case a device records above 16 kHz.
-const voiceDictationMaxBytes = 2200000;
+/// Longest spoken message: a safety net for a forgotten mic, far beyond a
+/// long ramble. Pieces are sent while recording, so length costs no wait.
+const voiceDictationMaxDuration = Duration(minutes: 30);
 
-/// Speech to text for a recorded WAV, through Snack Cloud.
+/// Speech to text for a recorded WAV piece, through Snack Cloud.
 typedef VoiceTranscriber =
     Future<String> Function(String channelId, Uint8List wav);
 
-/// One spoken message: 16 kHz mono WAV, as Snack web records.
+/// The microphone: 16 kHz mono 16-bit little-endian PCM as it is recorded.
 abstract interface class VoiceDictation {
   /// Input level, 0..1, while recording.
   Stream<double> get levels;
 
+  /// Recorded PCM chunks; closes after [stop] delivers the last one.
+  Stream<Uint8List> get audio;
+
   /// Throws [VoiceDictationMicDenied] without microphone access.
   Future<void> start();
 
-  /// The finished recording's WAV bytes.
-  Future<Uint8List> stop();
+  /// Stops recording; the rest of the audio still arrives on [audio].
+  Future<void> stop();
 
   /// Stops and throws the recording away.
   Future<void> cancel();
@@ -46,6 +50,122 @@ abstract interface class VoiceDictation {
 
 class VoiceDictationMicDenied implements Exception {
   const VoiceDictationMicDenied();
+}
+
+/// The words for a failed dictation: the recording is kept for Retry.
+String voiceDictationFailedMessage(Object error, {required String signedOut}) {
+  final cause = error is RollingTranscriptionFailed ? error.cause : error;
+  return cause is SnackSignedOut
+      ? signedOut
+      : "Couldn't reach Snack. Your recording is kept — tap Retry.";
+}
+
+/// Keeps the screen on while the mic is open: iPhone auto-lock (as short as
+/// 30 s) would send the app to the background, which throws the recording
+/// away. A no-op where the platform has no handler (tests, Android).
+class KeepAwake {
+  const KeepAwake([this._channel = const MethodChannel('buzz/keep_awake')]);
+  final MethodChannel _channel;
+
+  Future<void> set(bool on) async {
+    try {
+      await _channel.invokeMethod<void>('set', on);
+    } on MissingPluginException {
+      // Nothing to keep awake here.
+    } on PlatformException {
+      // Best effort: recording still works, the screen may just lock.
+    }
+  }
+}
+
+final keepAwakeProvider = Provider<KeepAwake>((ref) => const KeepAwake());
+
+/// One spoken message: the mic plus the rolling transcription behind it.
+class DictationSession {
+  DictationSession({
+    required this.dictation,
+    required PieceTranscriber transcribe,
+    KeepAwake keepAwake = const KeepAwake(),
+    RollingTranscription? rolling,
+  }) : _keepAwake = keepAwake,
+       _rolling =
+           rolling ??
+           RollingTranscription(
+             transcribe: transcribe,
+             isPermanent: (error) => error is SnackSignedOut,
+           );
+
+  final VoiceDictation dictation;
+  final KeepAwake _keepAwake;
+  final RollingTranscription _rolling;
+  StreamSubscription<Uint8List>? _audio;
+  final _audioDone = Completer<void>();
+  bool _awake = false;
+  bool _ended = false;
+  bool _stopping = false;
+  Future<void>? _opening;
+
+  Stream<double> get levels => dictation.levels;
+
+  /// Pieces turned into text, of pieces so far.
+  ValueListenable<TranscriptionProgress> get progress => _rolling.progress;
+
+  /// Opens the mic. Throws [VoiceDictationMicDenied] without access.
+  Future<void> start() async {
+    _audio = dictation.audio.listen(
+      _rolling.add,
+      onDone: () {
+        if (!_audioDone.isCompleted) _audioDone.complete();
+      },
+    );
+    final opening = dictation.start();
+    _opening = opening;
+    await opening;
+    // Stopped (or thrown away) while the mic was still opening: don't keep
+    // the screen awake for a take that already ended.
+    if (_ended || _stopping) return;
+    _awake = true;
+    unawaited(_keepAwake.set(true));
+  }
+
+  /// Stops the mic and resolves with everything said, in order. Throws
+  /// [RollingTranscriptionFailed] (the audio is kept: call [retry]) or
+  /// [RollingTranscriptionCancelled].
+  Future<String> stop() async {
+    _stopping = true;
+    _sleep();
+    // A Send tapped while the mic is still opening must stop it after it
+    // opens, or the recorder would start afterwards and never stop.
+    try {
+      await _opening;
+    } catch (_) {}
+    await dictation.stop();
+    // The last chunk can trail the stop; don't hang if the stream never closes.
+    await _audioDone.future.timeout(
+      const Duration(seconds: 2),
+      onTimeout: () {},
+    );
+    return _rolling.finish();
+  }
+
+  /// After a failed [stop]: sends the pieces that failed again.
+  Future<String> retry() => _rolling.retry();
+
+  /// Ends everything; nothing heard is used.
+  Future<void> dispose() async {
+    _ended = true;
+    _sleep();
+    _rolling.cancel();
+    final audio = _audio?.cancel();
+    await dictation.dispose();
+    await audio;
+  }
+
+  void _sleep() {
+    if (!_awake) return;
+    _awake = false;
+    unawaited(_keepAwake.set(false));
+  }
 }
 
 /// Text the e2e test "says" into the mic on the simulator, which has no
@@ -64,93 +184,94 @@ final voiceTranscriberProvider = Provider<VoiceTranscriber>((ref) {
   return account.transcribe;
 });
 
-/// Records with the `record` plugin to a temporary WAV file.
+/// Streams PCM from the `record` plugin.
 class DeviceVoiceDictation implements VoiceDictation {
   DeviceVoiceDictation({AudioRecorder? recorder})
     : _recorder = recorder ?? AudioRecorder();
 
   final AudioRecorder _recorder;
   final _levels = StreamController<double>.broadcast();
-  StreamSubscription<Amplitude>? _amplitude;
-  String? _path;
+  final _audio = StreamController<Uint8List>();
+  StreamSubscription<Uint8List>? _stream;
   bool _disposed = false;
 
   @override
   Stream<double> get levels => _levels.stream;
 
   @override
+  Stream<Uint8List> get audio => _audio.stream;
+
+  @override
   Future<void> start() async {
     if (!await _recorder.hasPermission()) throw const VoiceDictationMicDenied();
-    final directory = await getTemporaryDirectory();
     if (_disposed) throw StateError('Recording was cancelled.');
-    final path =
-        '${directory.path}${Platform.pathSeparator}'
-        'voice-dictation-${DateTime.now().microsecondsSinceEpoch}.wav';
-    await _recorder.start(
+    final stream = await _recorder.startStream(
       const RecordConfig(
-        encoder: AudioEncoder.wav,
-        sampleRate: 16000,
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: dictationSampleRate,
         numChannels: 1,
         autoGain: true,
         echoCancel: true,
         noiseSuppress: true,
       ),
-      path: path,
     );
-    _path = path;
     if (_disposed) {
       await _recorder.cancel();
       throw StateError('Recording was cancelled.');
     }
-    _amplitude = _recorder
-        .onAmplitudeChanged(const Duration(milliseconds: 80))
-        .listen((amplitude) {
-          final level =
-              (math.pow(10, amplitude.current.clamp(-60.0, 0.0) / 20) * 4)
-                  .clamp(0.04, 1.0)
-                  .toDouble();
-          if (!_levels.isClosed) _levels.add(level);
-        });
+    _stream = stream.listen(
+      (chunk) {
+        if (_audio.isClosed) return;
+        _audio.add(chunk);
+        if (!_levels.isClosed) _levels.add(pcmLevel(chunk));
+      },
+      onDone: _close,
+      onError: (Object _) => _close(),
+    );
+  }
+
+  void _close() {
+    if (!_audio.isClosed) unawaited(_audio.close());
   }
 
   @override
-  Future<Uint8List> stop() async {
-    await _amplitude?.cancel();
-    final path = await _recorder.stop() ?? _path;
-    if (path == null) throw StateError('Nothing was recorded.');
-    final file = File(path);
-    try {
-      return await file.readAsBytes();
-    } finally {
-      unawaited(file.delete().then((_) {}, onError: (Object _) {}));
-    }
+  Future<void> stop() async {
+    await _recorder.stop();
+    // The plugin closes the stream after the last chunk; if it doesn't, the
+    // session's wait gives up on its own.
   }
 
   @override
   Future<void> cancel() async {
-    await _amplitude?.cancel();
     await _recorder.cancel();
+    await _stream?.cancel();
+    _close();
   }
 
   @override
   Future<void> dispose() async {
     _disposed = true;
-    await _amplitude?.cancel();
     try {
       await _recorder.cancel();
     } catch (_) {}
+    await _stream?.cancel();
+    _close();
     await _recorder.dispose();
     await _levels.close();
   }
 }
 
-/// The e2e stand-in for the mic: plays levels and returns a short silent WAV.
+/// The e2e stand-in for the mic: plays levels and half a second of tone.
 class _ScriptedVoiceDictation implements VoiceDictation {
   final _levels = StreamController<double>.broadcast();
+  final _audio = StreamController<Uint8List>();
   Timer? _timer;
 
   @override
   Stream<double> get levels => _levels.stream;
+
+  @override
+  Stream<Uint8List> get audio => _audio.stream;
 
   @override
   Future<void> start() async {
@@ -162,9 +283,11 @@ class _ScriptedVoiceDictation implements VoiceDictation {
   }
 
   @override
-  Future<Uint8List> stop() async {
+  Future<void> stop() async {
     _timer?.cancel();
-    return silentWav(const Duration(milliseconds: 500));
+    if (_audio.isClosed) return;
+    _audio.add(tonePcm(const Duration(milliseconds: 500)));
+    await _audio.close();
   }
 
   @override
@@ -173,33 +296,20 @@ class _ScriptedVoiceDictation implements VoiceDictation {
   @override
   Future<void> dispose() async {
     _timer?.cancel();
+    if (!_audio.isClosed) await _audio.close();
     await _levels.close();
   }
 }
 
-/// A 16 kHz mono 16-bit WAV of silence.
-Uint8List silentWav(Duration length) {
-  final samples = 16000 * length.inMilliseconds ~/ 1000;
-  final data = ByteData(44 + samples * 2);
-  void ascii(int at, String text) {
-    for (var i = 0; i < text.length; i++) {
-      data.setUint8(at + i, text.codeUnitAt(i));
-    }
+/// 16 kHz mono 16-bit PCM of a 440 Hz tone: "speech" for tests and the
+/// simulator (silence is skipped, never sent).
+Uint8List tonePcm(Duration length, {double amplitude = 0.3}) {
+  final samples = dictationSampleRate * length.inMilliseconds ~/ 1000;
+  final data = ByteData(samples * 2);
+  for (var i = 0; i < samples; i++) {
+    final v = amplitude * math.sin(2 * math.pi * 440 * i / dictationSampleRate);
+    data.setInt16(i * 2, (v * 32767).round(), Endian.little);
   }
-
-  ascii(0, 'RIFF');
-  data.setUint32(4, 36 + samples * 2, Endian.little);
-  ascii(8, 'WAVE');
-  ascii(12, 'fmt ');
-  data.setUint32(16, 16, Endian.little);
-  data.setUint16(20, 1, Endian.little);
-  data.setUint16(22, 1, Endian.little);
-  data.setUint32(24, 16000, Endian.little);
-  data.setUint32(28, 32000, Endian.little);
-  data.setUint16(32, 2, Endian.little);
-  data.setUint16(34, 16, Endian.little);
-  ascii(36, 'data');
-  data.setUint32(40, samples * 2, Endian.little);
   return data.buffer.asUint8List();
 }
 
