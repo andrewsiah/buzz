@@ -88,9 +88,13 @@ Future<Map<String, dynamic>?> runOutboxOp(
             .byWidgetPredicate((w) => w is Icon && w.icon?.codePoint == 0xEA25)
             .last,
       );
-      // The driver types the text before this; the bubble shows it.
+      // The driver types the text before this; the bubble shows it. Only
+      // RichText counts: textContaining also matches the composer's own
+      // EditableText, which still holds the text right after the tap.
       final text = '${cmd['text']}';
-      final bubble = find.textContaining(text);
+      final bubble = find.byWidgetPredicate(
+        (w) => w is RichText && w.text.toPlainText().contains(text),
+      );
       final deadline = DateTime.now().add(const Duration(seconds: 10));
       while (DateTime.now().isBefore(deadline)) {
         await tester.pump(const Duration(milliseconds: 16));
@@ -103,7 +107,12 @@ Future<Map<String, dynamic>?> runOutboxOp(
       timing.watch(container);
       _timing = null;
       _last = timing;
-      return {'ok': true, 'sentMs': timing.sentMs, 'id': timing.id};
+      return {
+        'ok': true,
+        'sentMs': timing.sentMs,
+        'found': bubble.evaluate().isNotEmpty,
+        'id': timing.id,
+      };
     case 'timing':
       final t = _last;
       final rings = find
