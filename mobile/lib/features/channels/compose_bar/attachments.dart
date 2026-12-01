@@ -858,6 +858,23 @@ Future<T> _prepareComposerAttachment<T>(
 /// message keeps them after the chat closes or the app restarts. Images get
 /// their size read from the file header (no full decode) so the bubble lays
 /// out at the right shape straight away.
+/// The file extension for image bytes, from their signature ('' if unknown).
+String _imageExtension(List<int> b) {
+  bool starts(List<int> sig, [int at = 0]) =>
+      b.length >= at + sig.length &&
+      [
+        for (var i = 0; i < sig.length; i++) b[at + i] == sig[i],
+      ].every((x) => x);
+  if (starts([0x89, 0x50, 0x4E, 0x47])) return '.png';
+  if (starts([0xFF, 0xD8, 0xFF])) return '.jpg';
+  if (starts([0x47, 0x49, 0x46, 0x38])) return '.gif';
+  if (starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], 8)) {
+    return '.webp';
+  }
+  if (starts([0x66, 0x74, 0x79, 0x70], 4)) return '.heic';
+  return '';
+}
+
 Future<List<OutboxAttachment>> _copyAttachmentsToOutbox(
   OutboxStore store,
   String outboxId,
@@ -872,9 +889,18 @@ Future<List<OutboxAttachment>> _copyAttachmentsToOutbox(
         ? attachment.file.name
         : source.split('/').last;
     final dot = name.lastIndexOf('.');
-    final ext = dot >= 0 ? name.substring(dot) : '';
+    var ext = dot >= 0 ? name.substring(dot) : '';
+    // Pasted and keyboard-inserted images live in memory (no path, and a
+    // name like "Pasted image"): write their bytes, typed by their content.
+    if (source.isEmpty) {
+      final bytes = await attachment.file.readAsBytes();
+      if (ext.isEmpty) ext = _imageExtension(bytes);
+      final target = '${dir.path}/$i$ext';
+      await File(target).writeAsBytes(bytes, flush: true);
+    } else {
+      await File(source).copy('${dir.path}/$i$ext');
+    }
     final target = '${dir.path}/$i$ext';
-    await File(source).copy(target);
     final kind = switch (attachment.kind) {
       _PendingAttachmentKind.image => OutboxAttachmentKind.image,
       _PendingAttachmentKind.video => OutboxAttachmentKind.video,
