@@ -10,6 +10,7 @@ import 'package:buzz/features/channels/channel_detail_page.dart';
 import 'package:buzz/features/channels/outbox/outbox_provider.dart';
 import 'package:buzz/features/channels/send_message_provider.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -75,6 +76,49 @@ Future<Map<String, dynamic>?> runOutboxOp(
         Duration(milliseconds: (cmd['settle'] as int?) ?? 300),
       );
       return {'ok': true, 'bytes': bytes.length};
+    case 'pick_photos':
+      // The real photo-pick path: opens the composer's native attachment
+      // popover, then hands Dart the same `photosSelected` call the native
+      // photo grid sends after a pick, with temp copies of the given Mac
+      // files (the picker gives temp files too). The pick starts the clock.
+      final trigger = find
+          .byKey(const ValueKey('attachment-trigger-closed'))
+          .hitTestable();
+      if (trigger.evaluate().isEmpty) {
+        return {'ok': false, 'error': 'no attachment trigger'};
+      }
+      await tester.tap(trigger.first, warnIfMissed: false);
+      await _pump(tester, const Duration(milliseconds: 700));
+      final picked = <String>[];
+      var total = 0;
+      for (final source in (cmd['paths'] as List).cast<String>()) {
+        final copy =
+            '${Directory.systemTemp.path}/e2e-pick-${DateTime.now().microsecondsSinceEpoch}.jpg';
+        await File(source).copy(copy);
+        total += await File(copy).length();
+        picked.add(copy);
+      }
+      _timing ??= _SendTiming();
+      const channel = 'buzz/native_attachment_popover';
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        channel,
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('photosSelected', picked),
+        ),
+        (_) {},
+      );
+      try {
+        await const MethodChannel(channel).invokeMethod<void>('dismiss');
+      } on PlatformException {
+        // Already gone.
+      } on MissingPluginException {
+        // No native popover to dismiss.
+      }
+      await _pump(
+        tester,
+        Duration(milliseconds: (cmd['settle'] as int?) ?? 300),
+      );
+      return {'ok': true, 'bytes': total, 'count': picked.length};
     case 'timed_send':
       // Taps Send on what's attached; times pick -> bubble on screen ("sent")
       // and pick -> relay accepted it (the outbox lets go, "delivered").
