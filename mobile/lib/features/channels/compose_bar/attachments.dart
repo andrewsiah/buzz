@@ -854,10 +854,6 @@ Future<T> _prepareComposerAttachment<T>(
   }
 }
 
-/// Copies the draft's files into the outbox folder of [outboxId], so the
-/// message keeps them after the chat closes or the app restarts. Images get
-/// their size read from the file header (no full decode) so the bubble lays
-/// out at the right shape straight away.
 /// The file extension for image bytes, from their signature ('' if unknown).
 String _imageExtension(List<int> b) {
   bool starts(List<int> sig, [int at = 0]) =>
@@ -875,6 +871,10 @@ String _imageExtension(List<int> b) {
   return '';
 }
 
+/// Copies the draft's files into the outbox folder of [outboxId], so the
+/// message keeps them after the chat closes or the app restarts. Images get
+/// their size read from the file header (no full decode) so the bubble lays
+/// out at the right shape straight away.
 Future<List<OutboxAttachment>> _copyAttachmentsToOutbox(
   OutboxStore store,
   String outboxId,
@@ -892,15 +892,14 @@ Future<List<OutboxAttachment>> _copyAttachmentsToOutbox(
     var ext = dot >= 0 ? name.substring(dot) : '';
     // Pasted and keyboard-inserted images live in memory (no path, and a
     // name like "Pasted image"): write their bytes, typed by their content.
-    if (source.isEmpty) {
-      final bytes = await attachment.file.readAsBytes();
-      if (ext.isEmpty) ext = _imageExtension(bytes);
-      final target = '${dir.path}/$i$ext';
+    final bytes = source.isEmpty ? await attachment.file.readAsBytes() : null;
+    if (bytes != null && ext.isEmpty) ext = _imageExtension(bytes);
+    final target = '${dir.path}/$i$ext';
+    if (bytes != null) {
       await File(target).writeAsBytes(bytes, flush: true);
     } else {
-      await File(source).copy('${dir.path}/$i$ext');
+      await File(source).copy(target);
     }
-    final target = '${dir.path}/$i$ext';
     final kind = switch (attachment.kind) {
       _PendingAttachmentKind.image => OutboxAttachmentKind.image,
       _PendingAttachmentKind.video => OutboxAttachmentKind.video,
