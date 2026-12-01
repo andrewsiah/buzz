@@ -254,7 +254,9 @@ enum MediaSanitizer {
       }
       let thumbnailWidth = Int(data[payload.lowerBound + 12])
       let thumbnailHeight = Int(data[payload.lowerBound + 13])
-      return payload.count == 14 + 3 * thumbnailWidth * thumbnailHeight
+      // A JFIF thumbnail can show the uncropped original of an edited
+      // photo, so only a thumbnail-free JFIF header is kept.
+      return thumbnailWidth == 0 && thumbnailHeight == 0 && payload.count == 14
     case 0xEE:
       return payload.count == 12
         && data[payload.lowerBound..<(payload.lowerBound + 5)].elementsEqual([
