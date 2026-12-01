@@ -83,6 +83,7 @@ Future<Map<String, dynamic>?> runOutboxOp(
       );
       final timing = _timing ??= _SendTiming();
       final before = container.read(outboxProvider).keys.toSet();
+      final tapMs = timing.clock.elapsedMilliseconds;
       await tester.tap(
         find
             .byWidgetPredicate((w) => w is Icon && w.icon?.codePoint == 0xEA25)
@@ -109,6 +110,7 @@ Future<Map<String, dynamic>?> runOutboxOp(
       _last = timing;
       return {
         'ok': true,
+        'tapMs': tapMs,
         'sentMs': timing.sentMs,
         'found': bubble.evaluate().isNotEmpty,
         'id': timing.id,
