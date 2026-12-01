@@ -47,6 +47,9 @@ final outboxBackgroundTaskProvider = Provider<OutboxBackgroundTask>(
 typedef OutboxUpload = ({String url, List<String> imeta, String markdown});
 
 /// Uploads the files of an outbox message. Overridable in tests.
+///
+/// Reports byte progress to [UploadProgress] under the attachment's path, so
+/// the bubble's photo draws its ring.
 typedef OutboxUploader =
     Future<OutboxUpload> Function(OutboxAttachment attachment);
 
@@ -54,14 +57,26 @@ final outboxUploaderProvider = Provider<OutboxUploader>((ref) {
   return (attachment) async {
     final service = ref.read(mediaUploadServiceProvider);
     final file = XFile(attachment.path, name: attachment.filename);
+    void progress(double value) =>
+        UploadProgress.instance.report(attachment.path, value);
     final descriptor = await switch (attachment.kind) {
-      OutboxAttachmentKind.image => service.uploadImage(file),
-      OutboxAttachmentKind.video => service.uploadVideo(file),
+      OutboxAttachmentKind.image => service.uploadImage(
+        file,
+        onProgress: progress,
+      ),
+      OutboxAttachmentKind.video => service.uploadVideo(
+        file,
+        onProgress: progress,
+      ),
       OutboxAttachmentKind.voiceNote => service.uploadVoiceNote(
         file,
         duration: Duration(milliseconds: attachment.durationMs ?? 0),
+        onProgress: progress,
       ),
-      OutboxAttachmentKind.file => service.uploadFile(file),
+      OutboxAttachmentKind.file => service.uploadFile(
+        file,
+        onProgress: progress,
+      ),
     };
     return (
       url: descriptor.url,
@@ -216,6 +231,9 @@ class OutboxNotifier extends Notifier<Map<String, OutboxItem>> {
     if (item == null) return null;
     state = {...state}..remove(itemId);
     _headStarts.removeWhere((key, _) => key.startsWith('$itemId/'));
+    for (final attachment in item.attachments) {
+      UploadProgress.instance.end(attachment.path);
+    }
     final waker = _wakers[itemId];
     if (waker != null && !waker.isCompleted) waker.complete();
     await _store.delete(itemId);
@@ -422,33 +440,73 @@ class OutboxNotifier extends Notifier<Map<String, OutboxItem>> {
     }
   }
 
+  /// Uploads every file not yet uploaded: photos up to
+  /// [maxConcurrentMediaUploads] at once, videos and other files (read whole
+  /// into memory, videos transcoded first) one at a time alongside. Each
+  /// finished file is saved straight away, so a relaunch or retry only
+  /// uploads what's left; one failure fails the attempt after the others
+  /// settle.
   Future<OutboxItem> _uploadMissing(OutboxItem item) async {
     if (item.allUploaded) return item;
     final upload = ref.read(outboxUploaderProvider);
-    var current = item;
-    for (var i = 0; i < current.attachments.length; i++) {
-      final attachment = current.attachments[i];
-      if (attachment.isUploaded) continue;
+    final progress = UploadProgress.instance;
+
+    Future<void> uploadOne(int i, OutboxAttachment attachment) async {
       final head = _headStarts.remove('${item.id}/$i');
+      progress.begin(attachment.path);
       OutboxUpload result;
       try {
-        result = await (head ?? upload(attachment));
-      } catch (error) {
-        if (head == null) rethrow;
-        result = await upload(attachment);
+        try {
+          result = await (head ?? upload(attachment));
+        } catch (error) {
+          if (head == null) rethrow;
+          result = await upload(attachment);
+        }
+      } finally {
+        progress.end(attachment.path);
       }
       LocalMediaAliases.register(result.url, attachment.path);
-      final attachments = [...current.attachments];
+      final latest = state[item.id];
+      // Deleted meanwhile: nothing left to save.
+      if (latest == null) return;
+      final attachments = [...latest.attachments];
       attachments[i] = attachment.uploaded(
         url: result.url,
         imeta: result.imeta,
         markdown: result.markdown,
       );
-      // Saved after each file, so a relaunch only uploads what's left.
-      current = await _update(
-        (state[item.id] ?? current).copyWith(attachments: attachments),
-      );
+      await _update(latest.copyWith(attachments: attachments));
     }
+
+    final missing = [
+      for (final (i, attachment) in item.attachments.indexed)
+        if (!attachment.isUploaded) (i, attachment),
+    ];
+    Future<void> lane(
+      Iterable<(int, OutboxAttachment)> files,
+      int width,
+    ) async {
+      final queue = files.toList();
+      Future<void> worker() async {
+        while (queue.isNotEmpty) {
+          final (i, attachment) = queue.removeAt(0);
+          await uploadOne(i, attachment);
+        }
+      }
+
+      final workers = [for (var n = 0; n < width; n++) worker()];
+      // Every worker settles before the first error is passed on.
+      await Future.wait(workers);
+    }
+
+    bool isImage((int, OutboxAttachment) file) =>
+        file.$2.kind == OutboxAttachmentKind.image;
+    await Future.wait([
+      lane(missing.where(isImage), maxConcurrentMediaUploads),
+      lane(missing.where((file) => !isImage(file)), 1),
+    ]);
+    final current = state[item.id];
+    if (current == null) throw StateError('Deleted before it was sent');
     return current;
   }
 

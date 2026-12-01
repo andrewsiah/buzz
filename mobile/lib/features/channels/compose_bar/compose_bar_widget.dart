@@ -1145,6 +1145,7 @@ class ComposeBar extends HookConsumerWidget {
                 voiceNoteRecorder: voiceNote.recorder ?? dictation.strip,
                 attachments: attachments.value,
                 onRemoveAttachment: removeAttachment,
+                attachmentUploads: eagerUploads,
                 uploadError: uploadError.value,
                 isExpanded: isComposerExpanded.value,
                 controller: controller,

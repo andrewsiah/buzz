@@ -5,6 +5,7 @@ class _ComposeBarLayout extends HookWidget {
   final Widget? voiceNoteRecorder;
   final List<_PendingAttachment> attachments;
   final ValueChanged<int> onRemoveAttachment;
+  final _EagerAttachmentUploads attachmentUploads;
   final String? uploadError;
   final bool isExpanded;
   final _MarkdownEditingController controller;
@@ -40,6 +41,7 @@ class _ComposeBarLayout extends HookWidget {
     required this.voiceNoteRecorder,
     required this.attachments,
     required this.onRemoveAttachment,
+    required this.attachmentUploads,
     required this.uploadError,
     required this.isExpanded,
     required this.controller,
@@ -138,6 +140,8 @@ class _ComposeBarLayout extends HookWidget {
           _AttachmentStrip(
             attachments: attachments,
             onRemove: onRemoveAttachment,
+            uploads: attachmentUploads,
+            onRetryUpload: attachmentUploads.retry,
           ),
           const SizedBox(height: Grid.xxs),
         ],

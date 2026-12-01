@@ -8,6 +8,7 @@ import 'package:buzz/features/channels/send_message_provider.dart';
 import 'package:buzz/shared/relay/relay.dart';
 import 'package:buzz/shared/theme/buzz_icons.dart';
 import 'package:buzz/shared/theme/theme.dart';
+import 'package:buzz/shared/widgets/upload_progress_ring.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -55,14 +56,13 @@ class _Uploads {
 
 void main() {
   testWidgets('Send means sent: shown at once, delivered after leaving the '
-      'chat, across a relaunch, through refusals, never twice', (
-    tester,
-  ) async {
+      'chat, across a relaunch, through refusals, never twice', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    addTearDown(UploadProgress.instance.clearForTest);
     final relay = FakeRelay();
     final uploads = _Uploads();
     final photos = await tester.runAsync(() async {
@@ -109,9 +109,8 @@ void main() {
       }
     }
 
-    ProviderContainer container() => ProviderScope.containerOf(
-      tester.element(find.byType(MaterialApp)),
-    );
+    ProviderContainer container() =>
+        ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
 
     Iterable<NostrEvent> sent(String text) => relay.published.where(
       (e) => e.kind == EventKind.streamMessage && e.content.startsWith(text),
@@ -161,7 +160,19 @@ void main() {
     await tester.pump();
     expect(find.text('three photos'), findsOneWidget);
     expect(find.byType(MediaImage), findsWidgets);
-    expect(retry, findsNothing, reason: 'no upload state while in flight');
+    expect(retry, findsNothing, reason: 'no failure state while in flight');
+    // All three upload at once, each photo with a light ring of its bytes.
+    expect(uploads.calls, hasLength(3));
+    final rings = find.byType(UploadProgressRing);
+    expect(rings, findsWidgets);
+    UploadProgress.instance.report(uploads.calls.first.path, 0.6);
+    await tester.pump();
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is UploadProgressRing && widget.progress == 0.6,
+      ),
+      findsOneWidget,
+    );
     navigator.currentState!.pop();
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
@@ -173,6 +184,9 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(uploads.calls, hasLength(3));
+    for (final call in uploads.calls) {
+      expect(UploadProgress.instance.of(call.path), isNull, reason: 'no ring');
+    }
     final photoEvent = stored('three photos').single;
     expect(photoEvent.tags.where((t) => t.first == 'imeta'), hasLength(3));
     expect(photoEvent.content, contains('relay.example.org/media/'));
@@ -191,7 +205,7 @@ void main() {
           channelId: _channelId,
           content: 'survives a kill',
           attachments: [
-            for (final path in photos!.take(2))
+            for (final path in photos.take(2))
               OutboxAttachment(path: path, kind: OutboxAttachmentKind.image),
           ],
         );

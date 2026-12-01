@@ -1,6 +1,7 @@
 // Driver ops for the "Send means sent" cases: send photos the way the
 // composer hands them to the outbox (the system photo picker can't be driven
 // from a test), and read what the outbox still holds.
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -52,6 +53,82 @@ Future<Map<String, dynamic>?> runOutboxOp(
           );
       await tester.pump(const Duration(milliseconds: 100));
       return {'ok': true, 'id': id};
+    case 'attach_file':
+      // Puts a photo file from the Mac (the simulator shares its disk) in the
+      // composer through the keyboard-insert path, the closest drivable
+      // stand-in for the photo picker. The first one starts the clock.
+      final field = find.byType(EditableText).hitTestable();
+      if (field.evaluate().isEmpty) return {'ok': false, 'error': 'no field'};
+      final bytes = await File('${cmd['path']}').readAsBytes();
+      _timing ??= _SendTiming();
+      tester
+          .state<EditableTextState>(field.first)
+          .insertContent(
+            KeyboardInsertedContent(
+              mimeType: '${cmd['mime'] ?? 'image/jpeg'}',
+              uri: 'snack-e2e://${cmd['path'].hashCode}.jpg',
+              data: bytes,
+            ),
+          );
+      await _pump(
+        tester,
+        Duration(milliseconds: (cmd['settle'] as int?) ?? 300),
+      );
+      return {'ok': true, 'bytes': bytes.length};
+    case 'timed_send':
+      // Taps Send on what's attached; times pick -> bubble on screen ("sent")
+      // and pick -> relay accepted it (the outbox lets go, "delivered").
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(App)),
+      );
+      final timing = _timing ??= _SendTiming();
+      final before = container.read(outboxProvider).keys.toSet();
+      final tapMs = timing.clock.elapsedMilliseconds;
+      await tester.tap(
+        find
+            .byWidgetPredicate((w) => w is Icon && w.icon?.codePoint == 0xEA25)
+            .last,
+      );
+      // The driver types the text before this; the bubble shows it. Only
+      // RichText counts: textContaining also matches the composer's own
+      // EditableText, which still holds the text right after the tap.
+      final text = '${cmd['text']}';
+      final bubble = find.byWidgetPredicate(
+        (w) => w is RichText && w.text.toPlainText().contains(text),
+      );
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (DateTime.now().isBefore(deadline)) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if (bubble.evaluate().isNotEmpty) break;
+      }
+      timing.sentMs = timing.clock.elapsedMilliseconds;
+      final ids = container.read(outboxProvider).keys.toSet()
+        ..removeAll(before);
+      timing.id = ids.isEmpty ? null : ids.first;
+      timing.watch(container);
+      _timing = null;
+      _last = timing;
+      return {
+        'ok': true,
+        'tapMs': tapMs,
+        'sentMs': timing.sentMs,
+        'found': bubble.evaluate().isNotEmpty,
+        'id': timing.id,
+      };
+    case 'timing':
+      final t = _last;
+      final rings = find
+          .byWidgetPredicate(
+            (w) => w.runtimeType.toString() == 'UploadProgressRing',
+          )
+          .evaluate()
+          .length;
+      return {
+        'ok': true,
+        'sentMs': t?.sentMs,
+        'deliveredMs': t?.deliveredMs,
+        'rings': rings,
+      };
     case 'outbox_state':
       final container = ProviderScope.containerOf(
         tester.element(find.byType(App)),
@@ -65,6 +142,34 @@ Future<Map<String, dynamic>?> runOutboxOp(
       };
   }
   return null;
+}
+
+/// Pick -> sent -> delivered clock for one send.
+class _SendTiming {
+  final clock = Stopwatch()..start();
+  int? sentMs;
+  int? deliveredMs;
+  String? id;
+
+  void watch(ProviderContainer container) {
+    if (id == null) return;
+    Timer.periodic(const Duration(milliseconds: 25), (timer) {
+      if (!container.read(outboxProvider).containsKey(id)) {
+        deliveredMs = clock.elapsedMilliseconds;
+        timer.cancel();
+      }
+    });
+  }
+}
+
+_SendTiming? _timing;
+_SendTiming? _last;
+
+Future<void> _pump(WidgetTester tester, Duration d) async {
+  final end = DateTime.now().add(d);
+  while (DateTime.now().isBefore(end)) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
 }
 
 /// A distinct, real image for each photo.

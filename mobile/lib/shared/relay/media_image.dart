@@ -14,6 +14,8 @@ import '../hosted/hosted_relay_auth.dart';
 import '../utils/bounded_fetch.dart';
 import 'media_auth.dart';
 import 'local_media_aliases.dart';
+import 'upload_progress.dart';
+import '../widgets/upload_progress_ring.dart';
 import 'media_disk_cache.dart';
 
 /// Shared, keep-alive HTTP client for media fetches. One client per container
@@ -895,8 +897,23 @@ class MediaImage extends ConsumerWidget {
 
   /// Draws a file this device already has (a just-sent photo). The image
   /// provider is the same for the stand-in and the uploaded URL, so the image
-  /// cache serves the swap without a blank frame.
+  /// cache serves the swap without a blank frame. While the file is still
+  /// uploading, a light ring over it shows the bytes sent.
   Widget _localImage(BuildContext context, String path) {
+    final image = _localImageAt(context, path);
+    return Stack(
+      // Passes the caller's constraints through, so the photo lays out
+      // exactly as it would without the ring.
+      fit: StackFit.passthrough,
+      alignment: Alignment.center,
+      children: [
+        image,
+        Positioned.fill(child: _UploadRingOverlay(path: path)),
+      ],
+    );
+  }
+
+  Widget _localImageAt(BuildContext context, String path) {
     Widget draw(int? cacheWidth) => Image(
       image: ResizeImage.resizeIfNeeded(
         cacheWidth,
@@ -948,6 +965,37 @@ class MediaImage extends ConsumerWidget {
         frameBuilder: frameBuilder,
         filterQuality: filterQuality,
         gaplessPlayback: true,
+      ),
+    );
+  }
+}
+
+/// The ring over a local photo while [path] uploads; nothing otherwise.
+/// Ignores touches, so the photo still opens on tap.
+class _UploadRingOverlay extends StatelessWidget {
+  final String path;
+
+  const _UploadRingOverlay({required this.path});
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: ListenableBuilder(
+        listenable: UploadProgress.instance,
+        builder: (context, _) {
+          final progress = UploadProgress.instance.of(path);
+          return AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 200),
+            child: progress == null
+                ? const SizedBox.shrink(key: ValueKey('upload-done'))
+                : Center(
+                    key: const ValueKey('upload-ring'),
+                    child: UploadProgressRing(progress: progress),
+                  ),
+          );
+        },
       ),
     );
   }

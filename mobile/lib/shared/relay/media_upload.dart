@@ -37,17 +37,23 @@ const _readClipboardImageMethod = 'readClipboardImage';
 const _clipboardHasImageMethod = 'clipboardHasImage';
 const _uploadAuthKind = 24242;
 
-/// Uploads one person runs at once. The relay allows two per person per
-/// community (`BUZZ_MEDIA_MAX_CONCURRENT_UPLOADS_PER_PUBKEY`, default 2) and
-/// answers 429 past that, so more would only fail.
-const maxConcurrentMediaUploads = 2;
+/// Uploads one person runs at once. A relay caps uploads per person
+/// (`BUZZ_MEDIA_MAX_CONCURRENT_UPLOADS_PER_PUBKEY`); one with a lower cap
+/// answers 429 past it, and the service then runs fewer for a while (see
+/// [_UploadSlots.busy]) instead of failing.
+const maxConcurrentMediaUploads = 4;
 
 /// Waits before retrying an upload the relay refused as busy (429).
 const _uploadBusyRetryDelays = [
   Duration(milliseconds: 300),
   Duration(milliseconds: 800),
   Duration(milliseconds: 1500),
+  Duration(milliseconds: 3000),
+  Duration(milliseconds: 5000),
 ];
+
+/// How long the service keeps to the lower limit a 429 taught it.
+const _uploadBusyCooldown = Duration(minutes: 2);
 const _uploadAuthLifetimeSeconds = 60;
 const _heicBrands = {
   'heic',
@@ -262,7 +268,7 @@ class MediaUploadService {
   final DateTime Function() _now;
   final http.Client _http;
   final bool _ownsHttpClient;
-  final _uploadSlots = _UploadSlots(maxConcurrentMediaUploads);
+  late final _uploadSlots = _UploadSlots(maxConcurrentMediaUploads, _now);
   final Future<void> Function(Duration) _delay;
 
   MediaUploadService({
@@ -576,19 +582,13 @@ class MediaUploadService {
     }
 
     final sha256 = _sha256Hex(bytes);
-    await _uploadSlots.acquire();
-    final http.Response response;
-    try {
-      response = await _sendUploadWithBusyRetry(
-        bytes: bytes,
-        mimeType: mimeType,
-        sha256: sha256,
-        onProgress: onProgress,
-        cancellationToken: cancellationToken,
-      );
-    } finally {
-      _uploadSlots.release();
-    }
+    final response = await _sendUploadWithBusyRetry(
+      bytes: bytes,
+      mimeType: mimeType,
+      sha256: sha256,
+      onProgress: onProgress,
+      cancellationToken: cancellationToken,
+    );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       if (_allowedImageMimeTypes.contains(mimeType) &&
           (response.statusCode == HttpStatus.unsupportedMediaType ||
@@ -605,9 +605,11 @@ class MediaUploadService {
     );
   }
 
-  /// Sends one upload, retrying briefly while the relay says this person
-  /// already has as many uploads running as it allows (429), e.g. from
-  /// another device.
+  /// Sends one upload in its turn (see [_UploadSlots]), retrying while the
+  /// relay says this person already has as many uploads running as it allows
+  /// (429), e.g. from another device or a relay with a lower cap. A refused
+  /// upload gives up its turn while it waits, and the service runs fewer
+  /// uploads for a while, so the rest queue here instead of being refused.
   Future<http.Response> _sendUploadWithBusyRetry({
     required Uint8List bytes,
     required String mimeType,
@@ -616,25 +618,34 @@ class MediaUploadService {
     UploadCancellationToken? cancellationToken,
   }) async {
     for (var attempt = 0; ; attempt++) {
-      _throwIfCancelled(cancellationToken);
-      var response = await _sendUploadRequest(
-        bytes: bytes,
-        mimeType: mimeType,
-        sha256: sha256,
-        path: _mediaUploadPath,
-        onProgress: onProgress,
-        cancellationToken: cancellationToken,
-      );
-      if (response.statusCode == HttpStatus.notFound ||
-          response.statusCode == HttpStatus.methodNotAllowed) {
+      await _uploadSlots.acquire(cancellationToken);
+      http.Response response;
+      try {
+        _throwIfCancelled(cancellationToken);
         response = await _sendUploadRequest(
           bytes: bytes,
           mimeType: mimeType,
           sha256: sha256,
-          path: _legacyMediaUploadPath,
+          path: _mediaUploadPath,
           onProgress: onProgress,
           cancellationToken: cancellationToken,
         );
+        if (response.statusCode == HttpStatus.notFound ||
+            response.statusCode == HttpStatus.methodNotAllowed) {
+          response = await _sendUploadRequest(
+            bytes: bytes,
+            mimeType: mimeType,
+            sha256: sha256,
+            path: _legacyMediaUploadPath,
+            onProgress: onProgress,
+            cancellationToken: cancellationToken,
+          );
+        }
+        if (response.statusCode == HttpStatus.tooManyRequests) {
+          _uploadSlots.busy();
+        }
+      } finally {
+        _uploadSlots.release();
       }
       if (response.statusCode != HttpStatus.tooManyRequests ||
           attempt >= _uploadBusyRetryDelays.length) {
@@ -644,6 +655,7 @@ class MediaUploadService {
         _delay(_uploadBusyRetryDelays[attempt]),
         if (cancellationToken != null) cancellationToken.whenCancelled,
       ]);
+      _throwIfCancelled(cancellationToken);
     }
   }
 
@@ -796,27 +808,63 @@ class MediaUploadService {
 }
 
 /// A first-come, first-served pool of upload slots.
+///
+/// Normally [maxConcurrentMediaUploads] run at once. A 429 ([busy]) lowers
+/// the limit to one fewer than were running, at least one, for
+/// [_uploadBusyCooldown], so a relay with a lower per-person cap gets queued
+/// uploads instead of refused ones; then the full limit comes back.
 class _UploadSlots {
-  int _free;
+  final int _max;
+  final DateTime Function() _now;
+  int _running = 0;
+  int _limit;
+  DateTime? _busyUntil;
   final _waiting = <Completer<void>>[];
 
-  _UploadSlots(this._free);
+  _UploadSlots(this._max, this._now) : _limit = _max;
 
-  Future<void> acquire() {
-    if (_free > 0) {
-      _free -= 1;
-      return Future<void>.value();
+  int get _currentLimit {
+    final until = _busyUntil;
+    if (until != null && !_now().isBefore(until)) {
+      _busyUntil = null;
+      _limit = _max;
     }
-    final waiter = Completer<void>();
-    _waiting.add(waiter);
-    return waiter.future;
+    return _limit;
+  }
+
+  Future<void> acquire([UploadCancellationToken? cancellationToken]) async {
+    if (_waiting.isEmpty && _running < _currentLimit) {
+      _running += 1;
+      return;
+    }
+    final turn = Completer<void>();
+    _waiting.add(turn);
+    // The lower limit may have just run out.
+    _wakeWaiting();
+    if (cancellationToken == null) return turn.future;
+    // A cancelled upload leaves the line instead of waiting for a turn.
+    await Future.any([turn.future, cancellationToken.whenCancelled]);
+    if (!turn.isCompleted) {
+      _waiting.remove(turn);
+      throw const UploadCancelledException();
+    }
+  }
+
+  /// The relay refused an upload as busy (429).
+  void busy() {
+    _limit = math.max(1, math.min(_limit, _running - 1));
+    _busyUntil = _now().add(_uploadBusyCooldown);
   }
 
   void release() {
-    if (_waiting.isNotEmpty) {
+    _running -= 1;
+    _wakeWaiting();
+  }
+
+  void _wakeWaiting() {
+    while (_waiting.isNotEmpty && _running < _currentLimit) {
+      _running += 1;
       _waiting.removeAt(0).complete();
-    } else {
-      _free += 1;
     }
   }
 }
