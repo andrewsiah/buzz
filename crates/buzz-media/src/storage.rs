@@ -199,12 +199,16 @@ impl MediaStorage {
     }
 
     /// Check if an object exists. Returns false on 404.
+    ///
+    /// Uses `object_exists`, which answers a 404 directly. `head_object`
+    /// treats a 404 as a failure under rust-s3's `fail-on-err` and sleeps 1 s
+    /// before retrying it, so every missing key cost ~1 s; a fresh upload
+    /// probes two missing keys.
     pub async fn head(&self, key: &str) -> Result<bool, MediaError> {
-        match self.bucket.head_object(key).await {
-            Ok(_) => Ok(true),
-            Err(s3::error::S3Error::HttpFailWithBody(404, _)) => Ok(false),
-            Err(e) => Err(MediaError::StorageError(e.to_string())),
-        }
+        self.bucket
+            .object_exists(key)
+            .await
+            .map_err(|e| MediaError::StorageError(e.to_string()))
     }
 
     /// Delete an object. Returns an error on failure — callers decide whether to propagate.

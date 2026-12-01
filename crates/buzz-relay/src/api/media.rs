@@ -432,13 +432,9 @@ pub(crate) async fn upload_blob(
         return membership_denial(e, strictness).into_response();
     }
 
-    // Post-admission: rate limit and concurrency permit.
-    if upload_rate_limited(&state, ctx.tenant.community(), &auth_event.pubkey) {
-        metrics::counter!("buzz_media_upload_rejections_total", "reason" => "rate_limit")
-            .increment(1);
-        slot.finish(AuthResult::Denied(crate::access::AuthReason::QuotaExceeded));
-        return MediaError::UploadRateLimitExceeded.into_response();
-    }
+    // Post-admission: concurrency permit, then rate limit. The permit comes
+    // first so an upload refused as "busy" (clients retry those) does not use
+    // up the per-minute allowance.
     let upload_permit = match acquire_upload_permit(
         &state,
         ctx.tenant.community(),
@@ -456,6 +452,13 @@ pub(crate) async fn upload_blob(
             return e.into_response();
         }
     };
+    if upload_rate_limited(&state, ctx.tenant.community(), &auth_event.pubkey) {
+        metrics::counter!("buzz_media_upload_rejections_total", "reason" => "rate_limit")
+            .increment(1);
+        slot.finish(AuthResult::Denied(crate::access::AuthReason::QuotaExceeded));
+        drop(upload_permit);
+        return MediaError::UploadRateLimitExceeded.into_response();
+    }
     slot.finish(AuthResult::Success);
 
     let auth = AuthenticatedUpload {
