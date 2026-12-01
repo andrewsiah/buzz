@@ -140,6 +140,11 @@ void main() {
     expect(sent.single.content, 'go');
     expect(sent.single.mentions, [agent]);
 
+    // The card stays after a reply; Mark as read brings up the thread card.
+    expect(find.text('2 Left'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Mark as read'));
+    await tester.pump();
+
     // Thread card: the box is there and the reply goes in the thread.
     expect(find.text('1 Left'), findsOneWidget);
     expect(find.text('Reply in thread…'), findsOneWidget);
@@ -151,6 +156,9 @@ void main() {
     expect(sent.last.rootId, 'root1');
     expect(sent.last.content, 'wait');
     expect(sent.last.mentions, [agent]);
+    expect(find.text('1 Left'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Mark as read'));
+    await tester.pump();
     expect(find.text("You're all caught up"), findsOneWidget);
   });
 
@@ -174,7 +182,7 @@ void main() {
           viewer: viewer,
           onOpen: (_, _, _) {},
           onDecide: (_) {},
-          onReplied: () {},
+          canReply: true,
         ),
       ),
     );
@@ -227,7 +235,7 @@ void main() {
           viewer: viewer,
           onOpen: (_, _, _) {},
           onDecide: (_) {},
-          onReplied: () {},
+          canReply: true,
         ),
       ),
     );
@@ -260,7 +268,7 @@ void main() {
           viewer: viewer,
           onOpen: (_, _, _) {},
           onDecide: (_) {},
-          onReplied: () {},
+          canReply: true,
         ),
       ),
     );
@@ -297,7 +305,7 @@ void main() {
           viewer: viewer,
           onOpen: (_, _, _) {},
           onDecide: (_) {},
-          onReplied: () {},
+          canReply: true,
         ),
       ),
     );
