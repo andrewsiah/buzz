@@ -82,8 +82,9 @@ Future<Map<String, dynamic>?> runOutboxOp(
       // photo grid sends after a pick, with temp copies of the given Mac
       // files (the picker gives temp files too). The pick starts the clock.
       final picked = await _pickPhotos(tester, cmd);
-      if (picked == null)
+      if (picked == null) {
         return {'ok': false, 'error': 'no attachment trigger'};
+      }
       return {
         'ok': true,
         'bytes': picked,
