@@ -7952,8 +7952,14 @@ mod author_gate_tests {
             (sign(&agent_keys, KIND_STREAM_REMINDER as u16, &agent), true),
             (sign(&agent_keys, KIND_STREAM_MESSAGE as u16, &agent), false),
             // A reminder it leaves for someone else isn't for it.
-            (sign(&agent_keys, KIND_STREAM_REMINDER as u16, &stranger), false),
-            (sign(&stranger_keys, KIND_STREAM_REMINDER as u16, &agent), false),
+            (
+                sign(&agent_keys, KIND_STREAM_REMINDER as u16, &stranger),
+                false,
+            ),
+            (
+                sign(&stranger_keys, KIND_STREAM_REMINDER as u16, &agent),
+                false,
+            ),
         ] {
             assert_eq!(is_self_reminder(&event, &agent), want);
             let decision = gate
