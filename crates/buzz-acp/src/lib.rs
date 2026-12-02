@@ -35,6 +35,7 @@ use acp::{AcpClient, EnvVar, McpServer};
 use anyhow::{ensure, Context, Result};
 use buzz_core::kind::{
     KIND_MEMBER_ADDED_NOTIFICATION, KIND_MEMBER_REMOVED_NOTIFICATION, KIND_STREAM_MESSAGE,
+    KIND_STREAM_REMINDER,
 };
 use buzz_core::observer::{
     decrypt_observer_payload, encrypt_observer_payload, OBSERVER_FRAME_TELEMETRY,
@@ -505,6 +506,24 @@ fn verified_workflow_owner(
     Some(owner)
 }
 
+/// Whether `event` is a reminder this agent signed for itself (kind 40007
+/// that mentions the agent).
+///
+/// The one self-authored event that reaches the agent: its own background
+/// work (a job runner holding the agent's key) uses it to hand a result back,
+/// such as a job that ended failed. Ordinary self-authored messages, and
+/// reminders it leaves for someone else, are still dropped, so the agent's
+/// replies never wake it.
+fn is_self_reminder(event: &nostr::Event, agent_pubkey_hex: &str) -> bool {
+    event.kind.as_u16() as u32 == KIND_STREAM_REMINDER
+        && event.pubkey.to_hex() == agent_pubkey_hex
+        && event.tags.iter().any(|tag| {
+            let values = tag.as_slice();
+            values.first().map(String::as_str) == Some("p")
+                && values.get(1).map(String::as_str) == Some(agent_pubkey_hex)
+        })
+}
+
 /// Resolve the author principal used by the inbound author gate.
 fn effective_prompt_author(
     event: &nostr::Event,
@@ -533,8 +552,8 @@ fn effective_prompt_author(
 /// dropping the load inside it fails the construction regressions.
 mod inbound_author_gate {
     use super::{
-        effective_prompt_author, is_dm_channel, is_owner_or_sibling, pool, refresh_relay_self,
-        relay, OwnerCache, RespondTo,
+        effective_prompt_author, is_dm_channel, is_owner_or_sibling, is_self_reminder, pool,
+        refresh_relay_self, relay, OwnerCache, RespondTo,
     };
     use std::collections::HashSet;
 
@@ -702,15 +721,16 @@ mod inbound_author_gate {
         ) -> InboundAuthorGateDecision {
             let effective_author =
                 effective_prompt_author(event, self.relay_self.as_deref(), &self.agent_pubkey_hex);
-            let allowed = author_allowed(
-                respond_to,
-                allowlist,
-                &effective_author,
-                is_dm,
-                owner_cache,
-                rest_client,
-            )
-            .await;
+            let allowed = is_self_reminder(event, &self.agent_pubkey_hex)
+                || author_allowed(
+                    respond_to,
+                    allowlist,
+                    &effective_author,
+                    is_dm,
+                    owner_cache,
+                    rest_client,
+                )
+                .await;
             InboundAuthorGateDecision {
                 effective_author,
                 allowed,
@@ -3599,7 +3619,10 @@ async fn run_harness(
                                 continue;
                             }
 
-                            if config.ignore_self && buzz_event.event.pubkey.to_hex() == pubkey_hex {
+                            if config.ignore_self
+                                && buzz_event.event.pubkey.to_hex() == pubkey_hex
+                                && !is_self_reminder(&buzz_event.event, &pubkey_hex)
+                            {
                                 tracing::debug!(channel_id = %buzz_event.channel_id, "dropping self-authored event");
                                 continue;
                             }
@@ -7901,6 +7924,56 @@ mod author_gate_tests {
             decision.allowed,
             "an owner-only agent must wake for its own workflow's explicit mention"
         );
+        server.abort();
+    }
+
+    /// A reminder the agent signed for itself (its job runner handing back a
+    /// failed job) passes the owner-only gate; its ordinary self-authored
+    /// messages and another author's reminder do not.
+    #[tokio::test]
+    async fn test_gate_admits_only_the_agents_own_reminder() {
+        let agent_keys = nostr::Keys::generate();
+        let agent = agent_keys.public_key().to_hex();
+        let stranger_keys = nostr::Keys::generate();
+        let (rest_client, server) = nip11_server(serde_json::json!({})).await;
+        let gate = InboundAuthorGate::connect(&rest_client, &agent, "test").await;
+        let cache = cache_with_sibling();
+        cache.cache_sibling(agent.clone(), false);
+        cache.cache_sibling(stranger_keys.public_key().to_hex(), false);
+        let sign = |keys: &nostr::Keys, kind: u16, mention: &str| {
+            nostr::EventBuilder::new(nostr::Kind::Custom(kind), "job ended failed")
+                .tags([nostr::Tag::parse(["p", mention]).unwrap()])
+                .allow_self_tagging()
+                .sign_with_keys(keys)
+                .unwrap()
+        };
+        let stranger = stranger_keys.public_key().to_hex();
+        for (event, want) in [
+            (sign(&agent_keys, KIND_STREAM_REMINDER as u16, &agent), true),
+            (sign(&agent_keys, KIND_STREAM_MESSAGE as u16, &agent), false),
+            // A reminder it leaves for someone else isn't for it.
+            (
+                sign(&agent_keys, KIND_STREAM_REMINDER as u16, &stranger),
+                false,
+            ),
+            (
+                sign(&stranger_keys, KIND_STREAM_REMINDER as u16, &agent),
+                false,
+            ),
+        ] {
+            assert_eq!(is_self_reminder(&event, &agent), want);
+            let decision = gate
+                .evaluate_for_test(
+                    &event,
+                    &RespondTo::OwnerOnly,
+                    &HashSet::new(),
+                    false,
+                    &cache,
+                    &rest_client,
+                )
+                .await;
+            assert_eq!(decision.allowed, want, "kind {}", event.kind.as_u16());
+        }
         server.abort();
     }
 

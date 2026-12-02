@@ -762,6 +762,18 @@ pub async fn cmd_send_message(
             )
             .map_err(|e| CliError::Other(format!("build_forum_comment failed: {e}")))?
         }
+        Some(40007) if p.broadcast || !media_tags.is_empty() => {
+            return Err(CliError::Usage(
+                "--kind 40007 (a reminder) takes no --file or --broadcast".into(),
+            ));
+        }
+        Some(40007) => buzz_sdk::build_reminder(
+            channel_uuid,
+            &final_content,
+            thread_ref.as_ref(),
+            &mention_refs,
+        )
+        .map_err(|e| CliError::Other(format!("build_reminder failed: {e}")))?,
         None | Some(9) => {
             // Scan final_content for `:shortcode:` patterns and attach NIP-30
             // emoji tags for any that resolve in the workspace palette.
@@ -805,7 +817,7 @@ pub async fn cmd_send_message(
         }
         Some(k) => {
             return Err(CliError::Usage(format!(
-                "--kind {k} is not supported (use 9, 45001, or 45003)"
+                "--kind {k} is not supported (use 9, 40007, 45001, or 45003)"
             )))
         }
     };
