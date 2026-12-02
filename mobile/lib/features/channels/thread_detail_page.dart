@@ -5,7 +5,6 @@ import '../../shared/snack_blocks/snack_block.dart';
 import '../../shared/snack_blocks/snack_choice_scope.dart';
 import '../../shared/widgets/ios_scroll_to_top.dart';
 import 'message_footer_layout.dart';
-import 'reply_summary_link.dart';
 
 import 'dart:async';
 import 'dart:math' as math;

@@ -390,8 +390,9 @@ class _ThreadMessage extends HookConsumerWidget {
                                             canManageMessage: canManageMessage,
                                             onDeleted: () {
                                               if (viewerContext.mounted) {
-                                                Navigator.of(viewerContext)
-                                                    .maybePop();
+                                                Navigator.of(
+                                                  viewerContext,
+                                                ).maybePop();
                                               }
                                             },
                                           ),
