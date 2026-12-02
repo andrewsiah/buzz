@@ -1,4 +1,5 @@
 import 'package:buzz/shared/widgets/feedback_snackbar.dart';
+
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -696,7 +697,8 @@ class _MessageQuickActionsRow extends ConsumerWidget {
     final startsThreads = ref.watch(channelStartsThreadsProvider(channelId));
 
     final tiles = <Widget>[
-      if (messages != null && startsThreads)
+      // Threads are one level deep: no Reply on a reply.
+      if (messages != null && startsThreads && message.parentId == null)
         _MessageQuickActionTile(
           icon: BuzzIcons.messageSquareReply,
           label: 'Reply',

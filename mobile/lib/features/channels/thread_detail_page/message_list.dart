@@ -30,7 +30,6 @@ class _ThreadMessageList extends HookWidget {
   final bool isArchived;
   final FocusNode composerFocusNode;
   final VoidCallback restoreComposerFocus;
-  final Map<String, List<TimelineMessage>> childrenByParent;
 
   const _ThreadMessageList({
     required this.dateScrollActivity,
@@ -62,7 +61,6 @@ class _ThreadMessageList extends HookWidget {
     required this.isArchived,
     required this.composerFocusNode,
     required this.restoreComposerFocus,
-    required this.childrenByParent,
   });
 
   String get _replySummary {
@@ -277,13 +275,6 @@ class _ThreadMessageList extends HookWidget {
                                 reply.pubkey.toLowerCase() ||
                             nextReply.createdAt - reply.createdAt > 300;
 
-                        // Check if this reply itself has children (nested thread).
-                        final nestedChildren = childrenByParent[reply.id];
-                        final nestedSummary =
-                            nestedChildren != null && nestedChildren.isNotEmpty
-                            ? _buildNestedSummary(reply.id, nestedChildren)
-                            : null;
-
                         return trackActiveScrollPosition(
                           LocalMessageSendTransition(
                             messageId: reply.id,
@@ -335,16 +326,6 @@ class _ThreadMessageList extends HookWidget {
                                     composerFocusNode: composerFocusNode,
                                     restoreComposerFocus: restoreComposerFocus,
                                   ),
-                                  if (nestedSummary != null)
-                                    _NestedThreadSummaryRow(
-                                      summary: nestedSummary,
-                                      replyMessage: reply,
-                                      allMessages: allMessages,
-                                      channelId: channelId,
-                                      currentPubkey: currentPubkey,
-                                      isMember: isMember,
-                                      isArchived: isArchived,
-                                    ),
                                   if (nextReply == null &&
                                       inlineTyping.isNotEmpty)
                                     InlineAgentTyping(

@@ -16610,6 +16610,27 @@ void main() {
         expect(attempts(), 1);
       });
 
+      testWidgets('shows an older nested reply flat in the root thread', (
+        tester,
+      ) async {
+        // Threads are one level deep: a reply stored under another reply
+        // shows in the root's thread, with no "N replies" row to drill into.
+        final (messages, attempts) = await openDeadlined(tester, root);
+        messages.setMessages([
+          root,
+          mid,
+          liveReply('nested', const [
+            ['e', threadIdRoot, '', 'root'],
+            ['e', threadIdMid, '', 'reply'],
+          ]),
+        ]);
+        await tester.pumpAndSettle();
+        expect(find.text('Nested parent'), findsOneWidget);
+        expect(find.text('Live nested'), findsOneWidget);
+        expect(find.text('1 reply'), findsNothing);
+        expect(attempts(), 1);
+      });
+
       testWidgets('keeps a sent reply visible after acceptance', (
         tester,
       ) async {

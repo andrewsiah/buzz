@@ -57,7 +57,13 @@ class MessageSwipeReply extends HookConsumerWidget {
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
     final messages = allMessages;
     final startsThreads = ref.watch(channelStartsThreadsProvider(channelId));
-    if (messages == null || message.isSystem || !startsThreads) return child;
+    // Threads are one level deep: a reply can't start its own thread.
+    if (messages == null ||
+        message.isSystem ||
+        !startsThreads ||
+        message.parentId != null) {
+      return child;
+    }
 
     void reset() {
       pulse.stop();

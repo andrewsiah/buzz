@@ -351,7 +351,9 @@ class _ThreadMessage extends HookConsumerWidget {
                                       mediaCarouselTrailingOverflow:
                                           Grid.gutter,
                                       onMediaReply:
-                                          allMessages == null || !startsThreads
+                                          allMessages == null ||
+                                              !startsThreads ||
+                                              message.parentId != null
                                           ? null
                                           : () {
                                               if (!context.mounted) return;
@@ -388,9 +390,8 @@ class _ThreadMessage extends HookConsumerWidget {
                                             canManageMessage: canManageMessage,
                                             onDeleted: () {
                                               if (viewerContext.mounted) {
-                                                Navigator.of(
-                                                  viewerContext,
-                                                ).maybePop();
+                                                Navigator.of(viewerContext)
+                                                    .maybePop();
                                               }
                                             },
                                           ),
