@@ -1139,7 +1139,8 @@ void main() {
         find.byType(ChannelDetailPage),
       );
       expect(page.channel.id, channelId);
-      expect(page.initialThreadRootId, threadIdParentDashReply);
+      // Threads are one level deep: a nested reply opens its root's thread.
+      expect(page.initialThreadRootId, threadIdThreadDashRoot);
       expect(page.initialMessageId, 'reply-event');
       expect(
         page.initialThreadRouteBehavior,
@@ -1160,7 +1161,7 @@ void main() {
           tester
               .widget<ChannelDetailPage>(find.byType(ChannelDetailPage))
               .initialThreadRootId,
-          threadIdParentDashReply,
+          threadIdThreadDashRoot,
         );
       }
       await tester.pumpWidget(const SizedBox.shrink());

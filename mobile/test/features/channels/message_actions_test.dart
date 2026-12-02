@@ -874,7 +874,12 @@ void main() {
     // sent to the channel whose root is loaded, offers Reply.
     for (final (label, message, rootLoaded, offersReply) in [
       ('top-level', _message(), true, true),
-      ('reply', _message(id: 'r', parentId: 'msg-1', rootId: 'msg-1'), true, false),
+      (
+        'reply',
+        _message(id: 'r', parentId: 'msg-1', rootId: 'msg-1'),
+        true,
+        false,
+      ),
       (
         'reply also sent to channel',
         _message(
