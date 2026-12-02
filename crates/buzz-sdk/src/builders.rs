@@ -12,7 +12,8 @@ use buzz_core::{
         KIND_GIT_STATUS_OPEN, KIND_IA_ARCHIVE_REQUEST, KIND_IA_UNARCHIVE_REQUEST,
         KIND_MODERATION_BAN, KIND_MODERATION_RESOLVE_REPORT, KIND_MODERATION_TIMEOUT,
         KIND_MODERATION_UNBAN, KIND_MODERATION_UNTIMEOUT, KIND_PRESENCE_UPDATE, KIND_PROJECT,
-        KIND_REPORT, KIND_STREAM_REMINDER, KIND_USER_STATUS, KIND_WORKFLOW_DEF, KIND_WORKFLOW_TRIGGER,
+        KIND_REPORT, KIND_STREAM_REMINDER, KIND_USER_STATUS, KIND_WORKFLOW_DEF,
+        KIND_WORKFLOW_TRIGGER,
     },
     observer::{
         content_looks_like_nip44, OBSERVER_AGENT_TAG, OBSERVER_FRAME_CONTROL, OBSERVER_FRAME_TAG,
@@ -2925,7 +2926,10 @@ mod tests {
             .expect("sign");
         assert_eq!(ev.kind.as_u16() as u32, KIND_STREAM_REMINDER);
         assert!(has_tag(&ev, "h", &cid.to_string()));
-        assert!(has_tag(&ev, "p", &self_pk), "the self-mention is how it reaches the agent");
+        assert!(
+            has_tag(&ev, "p", &self_pk),
+            "the self-mention is how it reaches the agent"
+        );
     }
 
     #[test]
