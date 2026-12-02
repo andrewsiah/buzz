@@ -1,5 +1,4 @@
 import 'package:buzz/shared/widgets/feedback_snackbar.dart';
-
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -695,10 +694,13 @@ class _MessageQuickActionsRow extends ConsumerWidget {
     final messages = allMessages;
     final canRemind = ref.watch(reminderServiceProvider) != null;
     final startsThreads = ref.watch(channelStartsThreadsProvider(channelId));
+    final threadHead = messages == null
+        ? null
+        : replyThreadHead(message, messages);
 
     final tiles = <Widget>[
       // Threads are one level deep: no Reply on a reply.
-      if (messages != null && startsThreads && message.parentId == null)
+      if (threadHead != null && startsThreads)
         _MessageQuickActionTile(
           icon: BuzzIcons.messageSquareReply,
           label: 'Reply',
@@ -707,8 +709,11 @@ class _MessageQuickActionsRow extends ConsumerWidget {
             Navigator.of(pageContext).push(
               MaterialPageRoute<void>(
                 builder: (_) => ThreadDetailPage(
-                  threadHead: message,
-                  allMessages: messages,
+                  threadHead: threadHead,
+                  initialMessageId: threadHead.id == message.id
+                      ? null
+                      : message.id,
+                  allMessages: messages!,
                   channelId: channelId,
                   currentPubkey: currentPubkey,
                   isMember: isMember,

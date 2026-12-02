@@ -58,10 +58,13 @@ class MessageSwipeReply extends HookConsumerWidget {
     final messages = allMessages;
     final startsThreads = ref.watch(channelStartsThreadsProvider(channelId));
     // Threads are one level deep: a reply can't start its own thread.
+    final threadHead = messages == null
+        ? null
+        : replyThreadHead(message, messages);
     if (messages == null ||
         message.isSystem ||
         !startsThreads ||
-        message.parentId != null) {
+        threadHead == null) {
       return child;
     }
 
@@ -160,7 +163,10 @@ class MessageSwipeReply extends HookConsumerWidget {
                     Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => ThreadDetailPage(
-                          threadHead: message,
+                          threadHead: threadHead,
+                          initialMessageId: threadHead.id == message.id
+                              ? null
+                              : message.id,
                           allMessages: messages,
                           channelId: channelId,
                           currentPubkey: currentPubkey,

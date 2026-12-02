@@ -30,6 +30,7 @@ TimelineMessage _message({
   String pubkey = 'alice',
   int createdAt = 1000,
   bool isSystem = false,
+  String? parentId,
   String? rootId,
   List<List<String>> tags = const [],
   List<TimelineReaction> reactions = const [],
@@ -39,6 +40,7 @@ TimelineMessage _message({
   createdAt: createdAt,
   content: 'hello world',
   isSystem: isSystem,
+  parentId: parentId,
   rootId: rootId,
   tags: tags,
   reactions: reactions,
@@ -867,6 +869,49 @@ void main() {
         expect(find.text('Remind me later'), findsNothing);
       },
     );
+
+    // Threads are one level deep: only a top-level message, or a reply also
+    // sent to the channel whose root is loaded, offers Reply.
+    for (final (label, message, rootLoaded, offersReply) in [
+      ('top-level', _message(), true, true),
+      ('reply', _message(id: 'r', parentId: 'msg-1', rootId: 'msg-1'), true, false),
+      (
+        'reply also sent to channel',
+        _message(
+          id: 'r',
+          parentId: 'msg-1',
+          rootId: 'msg-1',
+          tags: const [
+            ['broadcast', '1'],
+          ],
+        ),
+        true,
+        true,
+      ),
+      (
+        'reply also sent to channel, root not loaded',
+        _message(
+          id: 'r',
+          parentId: 'msg-1',
+          rootId: 'msg-1',
+          tags: const [
+            ['broadcast', '1'],
+          ],
+        ),
+        false,
+        false,
+      ),
+    ]) {
+      testWidgets('Reply on a $label: $offersReply', (tester) async {
+        await _pumpSheet(
+          tester,
+          message: message,
+          prefs: await _mockPrefs(),
+          allMessages: [if (rootLoaded) _message(), message],
+        );
+        expect(find.text('Reply'), offersReply ? findsOneWidget : findsNothing);
+      });
+    }
 
     for (final action in [
       null,
