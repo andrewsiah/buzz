@@ -12,7 +12,7 @@ use buzz_core::{
         KIND_GIT_STATUS_OPEN, KIND_IA_ARCHIVE_REQUEST, KIND_IA_UNARCHIVE_REQUEST,
         KIND_MODERATION_BAN, KIND_MODERATION_RESOLVE_REPORT, KIND_MODERATION_TIMEOUT,
         KIND_MODERATION_UNBAN, KIND_MODERATION_UNTIMEOUT, KIND_PRESENCE_UPDATE, KIND_PROJECT,
-        KIND_REPORT, KIND_USER_STATUS, KIND_WORKFLOW_DEF, KIND_WORKFLOW_TRIGGER,
+        KIND_REPORT, KIND_STREAM_REMINDER, KIND_USER_STATUS, KIND_WORKFLOW_DEF, KIND_WORKFLOW_TRIGGER,
     },
     observer::{
         content_looks_like_nip44, OBSERVER_AGENT_TAG, OBSERVER_FRAME_CONTROL, OBSERVER_FRAME_TAG,
@@ -288,6 +288,28 @@ pub fn build_message(
         .tags(tags)
         .custom_created_at(nostr::Timestamp::from(now.as_secs()))
         .allow_self_tagging())
+}
+
+/// Build a reminder (kind 40007) in a channel, e.g. one an agent's own
+/// background job leaves for that agent in the job's thread. It may mention
+/// its own author, which is how it reaches the agent.
+pub fn build_reminder(
+    channel_id: Uuid,
+    content: &str,
+    thread_ref: Option<&ThreadRef>,
+    mentions: &[&str],
+) -> Result<EventBuilder, SdkError> {
+    check_content(content, 64 * 1024)?;
+    let mut tags = vec![tag(&["h", &channel_id.to_string()])?];
+    if let Some(tr) = thread_ref {
+        thread_tags(tr, &mut tags)?;
+    }
+    mention_tags(mentions, &mut tags)?;
+    Ok(
+        EventBuilder::new(Kind::Custom(KIND_STREAM_REMINDER as u16), content)
+            .tags(tags)
+            .allow_self_tagging(),
+    )
 }
 
 /// Build an encrypted agent observer frame (kind 24200).
@@ -2890,6 +2912,20 @@ mod tests {
             has_tag(&ev, "p", &self_pk),
             "self-mention p tag must survive signing"
         );
+    }
+
+    #[test]
+    fn reminder_is_kind_40007_and_keeps_its_self_mention() {
+        let cid = uuid();
+        let sender = keys();
+        let self_pk = sender.public_key().to_hex();
+        let ev = build_reminder(cid, "job ended", None, &[&self_pk])
+            .unwrap()
+            .sign_with_keys(&sender)
+            .expect("sign");
+        assert_eq!(ev.kind.as_u16() as u32, KIND_STREAM_REMINDER);
+        assert!(has_tag(&ev, "h", &cid.to_string()));
+        assert!(has_tag(&ev, "p", &self_pk), "the self-mention is how it reaches the agent");
     }
 
     #[test]
