@@ -5,7 +5,6 @@ import '../../shared/snack_blocks/snack_block.dart';
 import '../../shared/snack_blocks/snack_choice_scope.dart';
 import '../../shared/widgets/ios_scroll_to_top.dart';
 import 'message_footer_layout.dart';
-import 'reply_summary_link.dart';
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -74,7 +73,6 @@ import 'reading_marks.dart';
 import 'timeline_message.dart';
 import '../../shared/moderation/moderation.dart';
 
-part 'thread_detail_page/nested_thread_summary_row.dart';
 part 'thread_detail_page/message_list.dart';
 part 'thread_detail_page/head_layout.dart';
 part 'thread_detail_page/sticky_date.dart';
@@ -267,16 +265,15 @@ class ThreadDetailPage extends HookConsumerWidget {
       ],
     );
 
-    // Index all messages by parentId so we can find direct children of any
-    // message and compute thread summaries for nested threads.
-    final childrenByParent = <String, List<TimelineMessage>>{};
-    for (final msg in allMsgs) {
-      final pid = msg.parentId;
-      if (pid == null) continue;
-      childrenByParent.putIfAbsent(pid, () => []).add(msg);
-    }
-
-    final replies = childrenByParent[threadHead.id] ?? const [];
+    // Threads are one level deep, like Slack: every message under this root,
+    // including older nested replies, shows flat in time order.
+    final replies = [
+      for (final msg in allMsgs)
+        if (msg.id != threadHead.id &&
+            (msg.parentId == threadHead.id ||
+                (threadHead.parentId == null && msg.rootId == threadHead.id)))
+          msg,
+    ];
     final liveHead =
         allMsgs.where((m) => m.id == threadHead.id).firstOrNull ?? threadHead;
     final itemScrollController = useMemoized(ItemScrollController.new);
@@ -1132,7 +1129,6 @@ class ThreadDetailPage extends HookConsumerWidget {
                       composerFocusNode: composerFocusNode,
                       restoreComposerFocus: () =>
                           restoreComposerFocus.value?.call(),
-                      childrenByParent: childrenByParent,
                     ),
                   ),
                 ),

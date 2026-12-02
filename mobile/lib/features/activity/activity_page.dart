@@ -380,7 +380,9 @@ class ActivityPage extends HookConsumerWidget {
       final thread = threadReferenceOf(target.tags);
       final threadRootId = isBroadcastReply(target.tags)
           ? null
-          : thread.parentId;
+          // Threads are one level deep: open the root, even for an older
+          // reply stored under another reply.
+          : thread.rootId ?? thread.parentId;
 
       if (!context.mounted) return;
       openConversationPane(

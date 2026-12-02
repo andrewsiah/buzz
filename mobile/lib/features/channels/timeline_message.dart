@@ -564,6 +564,23 @@ List<MainTimelineEntry> buildMainTimelineEntries(
   ];
 }
 
+/// The thread a Reply on [message] opens. Threads are one level deep, like
+/// Slack: a top-level message opens its own thread, and a reply also sent to
+/// the channel opens its root's thread. Any other reply can't start a thread,
+/// so this is null for it, as it is when the root isn't loaded.
+TimelineMessage? replyThreadHead(
+  TimelineMessage message,
+  List<TimelineMessage> messages,
+) {
+  if (message.parentId == null) return message;
+  if (!_isBroadcastReply(message)) return null;
+  final rootId = message.rootId ?? message.parentId;
+  for (final candidate in messages) {
+    if (candidate.id == rootId) return candidate;
+  }
+  return null;
+}
+
 bool _isBroadcastReply(TimelineMessage message) {
   return message.tags.any(
     (tag) => tag.length >= 2 && tag[0] == 'broadcast' && tag[1] == '1',
